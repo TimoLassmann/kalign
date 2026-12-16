@@ -41,6 +41,9 @@ def bad_files(tmp_path):
         "no_header": "ACGTACGT\nACGTTCGT\n",
         "binary": None,
         "empty_seq": ">a\n\n>b\nACGTACGT\n>c\nACGTTCGT\n",
+        "punct_first": "--\n>a\nACGTACGT\n>b\nACGTTCGT\n",
+        "comment": ";comment\n;~key: value\n>a\nACGTACGT\n>b\nACGTTCGT\n",
+        "ok": ">a\nACGTACGT\n>b\nACGTTCGT\n",
     }
     paths = {}
     for name, text in files.items():
@@ -61,6 +64,7 @@ def bad_files(tmp_path):
         ("one", "Only 1 sequence was found"),
         ("no_header", "not FASTA, MSF or Clustal format"),
         ("binary", "not FASTA, MSF or Clustal format"),
+        ("punct_first", "before encountering it's name"),
     ],
 )
 @pytest.mark.parametrize("mode", ["fast", "accurate"])
@@ -78,6 +82,22 @@ def test_empty_sequence_in_file_is_dropped(bad_files, mode):
     )
     assert rc == 0, f"interpreter crashed (status {rc})"
     assert out == "RETURNED 2", out
+
+
+@pytest.mark.parametrize("mode", ["fast", "accurate"])
+def test_leading_comment_lines_are_skipped(bad_files, mode):
+    """';' lines before the first header (Pearson FASTA) do not change the result."""
+    rc, out = run_case(
+        f"kalign.align_from_file({bad_files['comment']!r}, mode={mode!r}).sequences"
+    )
+    assert rc == 0, f"interpreter crashed (status {rc})"
+    assert out == "RETURNED 2", out
+
+    import kalign  # safe in-process now that the subprocess did not crash
+
+    names, seqs = kalign.align_from_file(bad_files["comment"], mode=mode)
+    want_names, want_seqs = kalign.align_from_file(bad_files["ok"], mode=mode)
+    assert (names, seqs) == (want_names, want_seqs)
 
 
 def test_file_to_file_bad_input_raises(bad_files, tmp_path):

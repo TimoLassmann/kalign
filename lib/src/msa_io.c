@@ -521,13 +521,17 @@ int read_fasta( struct in_buffer* b,struct msa** m)
                         //fprintf(stdout,"%s\n%s\n", line, seq_ptr->name);
                         msa->numseq++;
 
+                }else if(!seq_ptr && line[0] == ';'){
+                        /* Pearson/Lipman FASTA comment line before the
+                           first header: skip it. */
+                        continue;
                 }else{
                         for(i = 0;i < line_len;i++){
                                 msa->letter_freq[(int)line[i]]++;
+                                if(!seq_ptr && (isalpha((int)line[i]) || ispunct((int)line[i]))){
+                                        ERROR_MSG("Encountered a sequence before encountering it's name");
+                                }
                                 if(isalpha((int)line[i])){
-                                        if(!seq_ptr){
-                                                ERROR_MSG("Encountered a sequence before encountering it's name");
-                                        }
                                         seq_ptr->seq[seq_ptr->len] = line[i];
                                         seq_ptr->len++;
                                         if(seq_ptr->alloc_len == seq_ptr->len){

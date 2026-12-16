@@ -1,3 +1,13 @@
+2026-12-16  Adam Wright
+
+	* FASTA input: ';' comment lines before the first header (the original
+	  Pearson FASTA comment form) are skipped. Before, they crashed Kalign
+	  with a segmentation fault (a NULL sequence pointer in read_fasta).
+	  Other punctuation before the first header now gives the existing
+	  "Encountered a sequence before encountering it's name" error instead
+	  of a crash. Tests: tests/bad_input_cli.cmake,
+	  tests/python/test_bad_input.py.
+
 2026-11-10  Timo Lassmann  <timolassmann@icloud.com>
 
 	* version 4.0.0 - Two modes, fast (the default) and accurate, each with
