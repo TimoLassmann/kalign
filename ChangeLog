@@ -1,6 +1,6 @@
 2026-12-17  Timo Lassmann  <timolassmann@icloud.com>
 
-	* Unreleased - Malformed input gives an error message instead of a
+	* version 4.0.1 - Malformed input gives an error message instead of a
 	  crash.
 	- FASTA: lines starting with ';' are comments and are skipped anywhere
 	  in the file (the original Pearson format; FAIR-bioHeaders metadata),
