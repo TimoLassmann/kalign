@@ -116,6 +116,10 @@ int kalign_check_msa(struct msa* msa, int exit_on_error)
         int c;
         int l;
 
+        if(msa == NULL){
+                tl_error(AT, "No alignment");
+                return FAIL;
+        }
         MMALLOC(a, sizeof(struct sort_struct_name_chksum *) * msa->numseq);
 
         for(i = 0; i < msa->numseq;i++){

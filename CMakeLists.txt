@@ -86,6 +86,19 @@ if(KALIGN_WAVE)
   add_definitions(-DKALIGN_WAVE)
 endif()
 
+# Fuzzing (off by default): instruments everything for libFuzzer with
+# AddressSanitizer and UndefinedBehaviorSanitizer and builds the fuzz_<target>
+# binaries in tests/fuzz. Needs clang with libFuzzer (on macOS the Homebrew
+# llvm clang; Apple's clang has no libFuzzer). See tests/fuzz/README.md.
+option(KALIGN_FUZZ "Build the libFuzzer targets in tests/fuzz (clang only)" OFF)
+if(KALIGN_FUZZ)
+  if(NOT CMAKE_C_COMPILER_ID MATCHES "Clang")
+    message(FATAL_ERROR "KALIGN_FUZZ needs clang (-DCMAKE_C_COMPILER=clang)")
+  endif()
+  add_compile_options(-fsanitize=fuzzer-no-link,address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer -g -O1)
+  add_link_options(-fsanitize=address,undefined)
+endif()
+
 add_subdirectory(lib)
 add_subdirectory(src)
 add_subdirectory(tests)

@@ -377,3 +377,6 @@ add_test(
   COMMAND edist_order_test
   )
 set_tests_properties(edist_order_test_scalar PROPERTIES ENVIRONMENT "KALIGN_SIMD=scalar")
+
+# Fuzz targets: the regression corpus is replayed by every build (see tests/fuzz).
+add_subdirectory(fuzz)

@@ -1,3 +1,52 @@
+2026-12-17  Timo Lassmann  <timolassmann@icloud.com>
+
+	* Unreleased - Malformed input gives an error message instead of a
+	  crash.
+	- FASTA: lines starting with ';' are comments and are skipped anywhere
+	  in the file (the original Pearson format; FAIR-bioHeaders metadata),
+	  and so is a UTF-8 byte order mark at the start of the file. Before, a
+	  ';' line inside a record was read as residues (";note" added "note"
+	  to the sequence). Other text before the first
+	  header ("--", "**", a word) is an error. Before, any punctuation there
+	  crashed (segmentation fault).
+	- FASTA, MSF and Clustal: a byte above 127 in sequence data (UTF-8,
+	  Latin-1) is an error naming the line. Before, it was used as a
+	  negative array index and corrupted memory or crashed.
+	- MSF: a block with more sequence rows than names in the header is an
+	  error (before: heap overflow). Names in the header end at the end of
+	  the line.
+	- A Clustal or MSF file without sequences, or a file of blank lines
+	  only, gives "No sequences were found" (before: crash). A first line
+	  of one character (e.g. a bare ';') no longer makes the file count as
+	  empty. With several input files, an empty one no longer discards the
+	  sequences read before it.
+	- --existing / --add: an empty file of sequences to add, a sequence to
+	  add without residues, or an existing file whose rows have different
+	  lengths is an error (before: crash). An existing alignment of
+	  gapless rows of equal length is accepted.
+	- Several input files: when the first held exactly 512 sequences (or
+	  1,024, ...), merging the next one wrote past the end of the sequence
+	  array (heap corruption on valid input). Found by the fuzzer.
+	- In-memory input (Python kalign.align, C kalign()): a sequence without
+	  residues (empty, or gaps only) or with a control character such as
+	  NUL is an error; before, accurate mode crashed. The Python package
+	  raises ValueError for residue-less sequences before calling the
+	  library.
+	- Public C functions given NULL pointers return an error instead of
+	  crashing (kalign_read_input, kalign_read_sequences, kalign_check_msa,
+	  reformat_settings_msa, kalign_msa_compare, kalign_parse_seq_type,
+	  kalign_get_mode_preset, kalign).
+	- An internal error while aligning (progressive alignment, k-means
+	  guide tree) stops the run with an error; before, the remaining tree
+	  nodes ran on missing profiles and crashed.
+	- kalign_read_input no longer leaks its timer when reading fails
+	  (LeakSanitizer on the fuzz corpus).
+	- Alignments of valid input are unchanged (golden SHA-256 tests).
+	- Tests: libFuzzer targets for the readers, alignment, the in-memory
+	  path and --add (tests/fuzz, CMake option KALIGN_FUZZ, run by hand);
+	  their regression corpus is replayed by ctest in every build. New
+	  cases in tests/bad_input_cli.cmake and tests/python/test_bad_input.py.
+
 2026-11-10  Timo Lassmann  <timolassmann@icloud.com>
 
 	* version 4.0.0 - Two modes, fast (the default) and accurate, each with

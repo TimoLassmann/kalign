@@ -1,0 +1,6 @@
+MSF:
+ Name: s1 Len: 4
+ Name: s2 Len: 4
+//
+s1 ACÈE
+s2 ACDF

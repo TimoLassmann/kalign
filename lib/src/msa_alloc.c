@@ -74,9 +74,12 @@ void kalign_free_msa(struct msa* msa)
 {
         int i;
         if(msa){
-                for(i = 0; i < msa->alloc_numseq;i++){
-                        if(msa->sequences[i]){
-                                free_msa_seq(msa->sequences[i]);
+                /* also called on a partly built msa (error paths) */
+                if(msa->sequences){
+                        for(i = 0; i < msa->alloc_numseq;i++){
+                                if(msa->sequences[i]){
+                                        free_msa_seq(msa->sequences[i]);
+                                }
                         }
                 }
 
@@ -89,22 +92,24 @@ void kalign_free_msa(struct msa* msa)
                 if(msa->seq_weights){
                         MFREE(msa->seq_weights);
                 }
-                for (i = msa->num_profiles;i--;){
-                        if(msa->sip[i]){
-                                MFREE(msa->sip[i]);
+                if(msa->sip){
+                        for (i = msa->num_profiles;i-- > 0;){
+                                if(msa->sip[i]){
+                                        MFREE(msa->sip[i]);
+                                }
                         }
+                        MFREE(msa->sip);
                 }
                 if(msa->plen){
                         MFREE(msa->plen);
-                }
-                if(msa->sip){
-                        MFREE(msa->sip);
                 }
                 if(msa->nsip){
                         MFREE(msa->nsip);
                 }
 
-                MFREE(msa->sequences);
+                if(msa->sequences){
+                        MFREE(msa->sequences);
+                }
                 MFREE(msa);
         }
 }

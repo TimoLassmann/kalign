@@ -112,13 +112,15 @@ int merge_msa(struct msa** dest, struct msa* src)
         }
 
         for(i = 0; i < src->numseq;i++){
+                /* the readers grow the array only for the next sequence: a
+                   file of exactly 512 (1024, ...) sequences leaves it full */
+                if(d->alloc_numseq == d->numseq){
+                        RUN(resize_msa(d));
+                }
                 free_msa_seq(d->sequences[d->numseq]);
                 d->sequences[d->numseq] = src->sequences[i];
                 src->sequences[i] = NULL;
                 d->numseq++;
-                if(d->alloc_numseq == d->numseq){
-                        RUN(resize_msa(d));
-                }
         }
         RUN(detect_alphabet(d));
         RUN(detect_aligned(d));
@@ -282,6 +284,8 @@ int set_sip_nsip(struct msa* msa)
 {
         int i;
         ASSERT(msa!= NULL, "No msa");
+        /* 2*numseq-1 profiles: needs at least one sequence */
+        ASSERT(msa->numseq >= 1, "No sequences (%d).", msa->numseq);
         if(msa->seq_weights){
                 MFREE(msa->seq_weights);
                 msa->seq_weights = NULL;
@@ -333,6 +337,7 @@ ERROR:
 
 int reformat_settings_msa(struct msa *msa, int rename, int unalign)
 {
+        ASSERT(msa != NULL, "No alignment");
         for (int i = 0 ;i < msa->numseq;i++){
                         msa->nsip[i] = i;
         }
@@ -504,6 +509,14 @@ int kalign_arr_to_msa(char** input_sequences, int* len, int numseq,struct msa** 
 {
         struct msa* msa = NULL;
 
+        ASSERT(multiple_aln != NULL, "No output pointer");
+        ASSERT(numseq >= 1, "No sequences (%d).", numseq);
+        ASSERT(input_sequences != NULL && len != NULL, "No sequences");
+        for(int i = 0; i < numseq; i++){
+                ASSERT(input_sequences[i] != NULL || len[i] == 0, "Sequence %d is NULL.", i + 1);
+                ASSERT(len[i] >= 0, "Sequence %d has a negative length (%d).", i + 1, len[i]);
+        }
+
         MMALLOC(msa, sizeof(struct msa));
         msa->sequences = NULL;
         msa->alloc_numseq = numseq;
@@ -537,6 +550,7 @@ int kalign_arr_to_msa(char** input_sequences, int* len, int numseq,struct msa** 
 
         for(int i = 0; i < msa->alloc_numseq;i++){
                 struct msa_seq* seq = NULL;
+                int n_res = 0;
 
                 MMALLOC(seq, sizeof(struct msa_seq));
                 seq->name = NULL;
@@ -567,10 +581,21 @@ int kalign_arr_to_msa(char** input_sequences, int* len, int numseq,struct msa** 
                                 ERROR_MSG("Sequence %d contains a non-ASCII character (byte 0x%02x at position %d).",
                                           i + 1, c, j + 1);
                         }
+                        if(iscntrl(c) && c != '\t' && c != '\n' && c != '\r'){
+                                /* e.g. NUL: later steps read sequences as C strings */
+                                ERROR_MSG("Sequence %d contains a control character (byte 0x%02x at position %d).",
+                                          i + 1, c, j + 1);
+                        }
                         msa->letter_freq[c]++;
                         seq->seq[j] = input_sequences[i][j];
+                        n_res += isalpha(c) ? 1 : 0;
                 }
                 seq->seq[len[i]] = 0;
+                /* every input row must come back as an output row: a sequence
+                   without residues cannot be aligned (the file readers drop it) */
+                if(n_res == 0){
+                        ERROR_MSG("Sequence %d contains no residues (empty, or only gaps or other non-letters).", i + 1);
+                }
                 msa->sequences[i] = seq;
                 /* LOG_MSG("%s",msa->sequences[i]->seq); */
         }

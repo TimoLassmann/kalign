@@ -403,6 +403,7 @@ int kalign(char **seq, int *len, int numseq, int n_threads, int type,
         struct msa *msa = NULL;
         int seq_type;
 
+        ASSERT(aligned != NULL && out_aln_len != NULL, "No output pointers");
         switch(type){
         case KALIGN_TYPE_UNDEFINED:
                 seq_type = KALIGN_SEQ_AUTO;
@@ -620,6 +621,9 @@ int kalign_get_mode_preset(const char *mode,
         int nuc = (biotype == ALN_BIOTYPE_DNA);
         int idx;
 
+        if(runs == NULL || n_runs == NULL || ens == NULL){
+                return -1;
+        }
         *ens = kalign_ensemble_config_defaults();
 
         if(strcasecmp(m, "fast") == 0 ||
@@ -650,6 +654,9 @@ int kalign_mode_size_ok(const char *mode, int biotype, int numseq)
 
 int kalign_parse_seq_type(const char *name, int *seq_type)
 {
+        if(seq_type == NULL){
+                return -1;
+        }
         if(name == NULL || strcasecmp(name, "auto") == 0){
                 *seq_type = KALIGN_SEQ_AUTO;
         }else if(strcasecmp(name, "protein") == 0){

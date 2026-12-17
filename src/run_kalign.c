@@ -498,10 +498,11 @@ int run_kalign(struct parameters* param)
 
                 /* Read new sequences (allows single sequence) */
                 RUN(kalign_read_sequences(param->add_file, &new_seqs, param->quiet));
-                RUN(apply_seq_type(msa, param, param->existing_file));
-                if(new_seqs){
-                        RUN(apply_seq_type(new_seqs, param, param->add_file));
+                if(new_seqs == NULL){
+                        ERROR_MSG("No sequences to add were found in %s.", param->add_file);
                 }
+                RUN(apply_seq_type(msa, param, param->existing_file));
+                RUN(apply_seq_type(new_seqs, param, param->add_file));
 
                 if(!param->quiet){
                         LOG_MSG("Adding %d sequences to existing alignment of %d sequences",
