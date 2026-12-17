@@ -46,6 +46,8 @@ Executables registered with `add_test`:
 
 Executables built but not registered as tests: `kalign_io_test`, `kalign_lib_test`, `kalign_cmp_test`, `largebench`.
 
+Fuzz targets (`tests/fuzz`, see its README): `fuzz_read`, `fuzz_align`, `fuzz_arr`, `fuzz_add`. Every build runs their regression corpus (`tests/fuzz/corpus/<target>/`) through a plain `main()` as `kalign_fuzz_corpus_<target>`; `-DKALIGN_FUZZ=ON` (clang with libFuzzer) builds the libFuzzer binaries (fuzzing is run by hand, not in CI). Add every input that once crashed Kalign to the corpus.
+
 Command-line tests run `kalign-bin` on the Balibase files in `tests/data/` (`kalign_itest_*`) or run CMake scripts: `preset_golden.cmake` (fast, accurate and the `default` alias on protein and DNA inputs must match golden SHA-256 values), `seq_type_cli.cmake`, `bad_input_cli.cmake`, `foreign_chars_test.cmake`, `deep_tree_test.cmake`. `kalign_threads_capped` checks the thread cap. `simd_compare.cmake` runs the golden cases with `KALIGN_SIMD=scalar` (`kalign_preset_golden_scalar`) and compares vector and plain output on generated inputs of 1,300 and 2,000 sequences (`kalign_simd_vs_scalar_*`, input from `gen_many_seqs.cmake`) and on DNA inputs with tied guide-tree distances (`kalign_sl_ties_*`, `tests/data/sl_ties/`, outputs pinned by SHA-256).
 
 Python tests are in `tests/python/` and are not part of `ctest` (see below).

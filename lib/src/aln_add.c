@@ -282,6 +282,27 @@ int kalign_add_sequences(struct msa* existing,
 
         ASSERT(existing != NULL, "No existing alignment");
         ASSERT(new_seqs != NULL, "No new sequences");
+        ASSERT(existing->numseq >= 1, "The existing alignment has no sequences");
+        /* ALN_STATUS_UNKNOWN has the same value as ALN_STATUS_FINAL, so an
+           alignment read from a file that detect_aligned() could not classify
+           arrives here looking final, but without alnlen. Rows of equal
+           length without gaps are a valid alignment as they are; anything
+           else is not an alignment. */
+        if(existing->aligned == ALN_STATUS_FINAL && existing->alnlen == 0){
+                const int l0 = existing->sequences[0]->len;
+                for(i = 0; i < existing->numseq; i++){
+                        struct msa_seq* s = existing->sequences[i];
+                        int g = 0;
+                        for(int j = 0; j <= s->len; j++){
+                                g += s->gaps[j];
+                        }
+                        if(s->len != l0 || g != 0){
+                                ERROR_MSG("The existing alignment is not aligned: its rows have different lengths (with gaps).");
+                        }
+                }
+                ASSERT(l0 > 0, "The existing alignment is empty");
+                existing->alnlen = l0;
+        }
         /* Finalize if not already — ensures seq->seq has gap characters and alnlen is set */
         if(existing->aligned != ALN_STATUS_FINAL){
                 if(existing->aligned == ALN_STATUS_ALIGNED){
@@ -297,6 +318,11 @@ int kalign_add_sequences(struct msa* existing,
 
         if(numseq_new == 0){
                 return OK;  /* nothing to add */
+        }
+        for(i = 0; i < numseq_new; i++){
+                if(new_seqs->sequences[i]->len == 0){
+                        ERROR_MSG("Sequence %s to add has no residues.", new_seqs->sequences[i]->name);
+                }
         }
 
         /* Detect biotype if needed */

@@ -312,6 +312,10 @@ def _validate_sequences(sequences):
             raise ValueError(
                 f"Sequence at index {i} contains only whitespace characters"
             )
+        if not any(char.isalpha() for char in cleaned_seq):
+            raise ValueError(
+                f"Sequence at index {i} contains no residues (only gaps or other non-letter characters)"
+            )
         if any(ord(char) < 32 for char in cleaned_seq if char not in "\t\n\r"):
             raise ValueError(
                 f"Sequence at index {i} contains invalid control characters"

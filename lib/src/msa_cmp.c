@@ -224,6 +224,7 @@ int kalign_msa_compare(struct msa *r, struct msa *t,  float *score)
         struct cmp_stats* stat = NULL;
         ASSERT(r != NULL, "No reference alignment");
         ASSERT(t != NULL, "No test alignment");
+        ASSERT(score != NULL, "No score pointer");
 
 
 

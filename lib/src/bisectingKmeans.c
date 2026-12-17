@@ -1,3 +1,4 @@
+#include <stdatomic.h>
 #include "tldevel.h"
 #include "threadpool.h"
 
@@ -384,6 +385,7 @@ struct bis_ctx {
         pair_dist_fn leaf_dist;
         void* leaf_ctx;
         tp_group_t* g;
+        atomic_int error;       /* a job failed (its subtree is incomplete) */
 };
 
 struct bis_task {
@@ -399,7 +401,9 @@ static void bis_task_fn(void* arg)
         struct bis_ctx* c = bt->ctx;
         struct bjob j = bt->job;
         free(bt);
-        bis_run(c, j, NULL);
+        if(bis_run(c, j, NULL) != OK){
+                atomic_store(&c->error, 1);
+        }
 }
 
 static int bis_run(struct bis_ctx* c, struct bjob first, int* first_status)
@@ -483,13 +487,19 @@ int bisecting_kmeans(struct msa* msa, struct node** ret_n, const float * const *
         root.samples = samples;
         root.num_samples = num_samples;
         c.g = NULL;
+        atomic_init(&c.error, 0);
         if(msa->pool){
                 c.g = tp_group_create(msa->pool);
         }
-        bis_run(&c, root, &status);
+        if(bis_run(&c, root, &status) != OK){
+                atomic_store(&c.error, 1);
+        }
         if(c.g){
                 tp_group_wait(c.g);
                 tp_group_destroy(c.g);
+        }
+        if(atomic_load(&c.error)){
+                status = FAIL;
         }
         return status;
 }

@@ -1,0 +1,9 @@
+!!AA_MULTIPLE_ALIGNMENT 1.0
+
+ Name: a Len: -5
+ Name: b Len: 99999999999
+//
+
+a ACGT
+b ACGT
+c ACGT

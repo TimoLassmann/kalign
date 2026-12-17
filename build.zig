@@ -1,6 +1,6 @@
 const std = @import("std");
 
-const kalignPackageVersion = "4.0.0";
+const kalignPackageVersion = "4.0.1";
 
 const targets: []const std.Target.Query = &.{
     .{ .cpu_arch = .aarch64, .os_tag = .macos },

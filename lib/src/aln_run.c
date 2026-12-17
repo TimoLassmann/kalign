@@ -53,6 +53,7 @@ struct walk_ctx {
         int n_trials;           /* < 0: plain alignment, >= 0: inline refinement */
         int *parent;            /* parent task index, -1 for the root */
         walk_cnt_t *pending;    /* unfinished internal children */
+        atomic_int error;       /* set when a node failed: no further nodes run */
 };
 
 struct walk_arg {
@@ -78,16 +79,29 @@ static void walk_run_chain(struct walk_ctx *w, int c)
         while(c >= 0){
                 struct task *local_t = t->list[c];
                 struct aln_mem *ml = NULL;
+                int ret;
 
-                alloc_aln_mem(&ml, 256);
+                /* a failed node leaves its profile unset: its parent must not run */
+                if(atomic_load(&w->error)){
+                        return;
+                }
+                if(alloc_aln_mem(&ml, 256) != OK){
+                        atomic_store(&w->error, 1);
+                        return;
+                }
                 ml->ap = ap;
                 ml->mode = ALN_MODE_FULL;
                 ml->run_parallel = msa->run_parallel;
                 ml->pool = ap->pool;
                 if(w->n_trials < 0){
-                        do_align(msa, t, ml, c);
+                        ret = do_align(msa, t, ml, c);
                 }else{
-                        do_align_inline_refine(msa, t, ml, c, w->n_trials);
+                        ret = do_align_inline_refine(msa, t, ml, c, w->n_trials);
+                }
+                if(ret != OK){
+                        free_aln_mem(ml);
+                        atomic_store(&w->error, 1);
+                        return;
                 }
 
                 w->active[local_t->a] = 0;
@@ -127,6 +141,7 @@ static int walk_tree(struct msa* msa, struct aln_tasks* t, struct aln_param* ap,
         w.n_trials = n_trials;
         w.parent = NULL;
         w.pending = NULL;
+        atomic_init(&w.error, 0);
 
         MMALLOC(w.parent, sizeof(int) * n);
         MMALLOC(w.pending, sizeof(walk_cnt_t) * n);
@@ -177,6 +192,9 @@ static int walk_tree(struct msa* msa, struct aln_tasks* t, struct aln_param* ap,
         MFREE(ready);
         MFREE(w.pending);
         MFREE(w.parent);
+        if(atomic_load(&w.error)){
+                ERROR_MSG("Progressive alignment failed.");
+        }
         return OK;
 ERROR:
         if(args){

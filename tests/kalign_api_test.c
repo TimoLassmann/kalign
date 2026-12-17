@@ -798,6 +798,42 @@ static int test_run_vsm_merge(const char *input)
         return 0;
 }
 
+/* NULL or empty arguments to the public functions give an error, not a crash. */
+static int test_null_arguments(const char *input)
+{
+        struct msa *m = NULL;
+        char **aligned = NULL;
+        int aln_len = 0;
+        float score = 0.0f;
+        int seq_type = 0;
+        int bad = 0;
+        char *gaps[2] = {"---", "ACGT"};
+        int gap_len[2] = {3, 4};
+        char *empty[2] = {"", "ACGT"};
+        int empty_len[2] = {0, 4};
+
+        if (kalign_read_input((char *)input, NULL, 1) == 0) { fprintf(stderr, "  read_input(NULL out) succeeded\n"); bad++; }
+        if (kalign_read_sequences((char *)input, NULL, 1) == 0) { fprintf(stderr, "  read_sequences(NULL out) succeeded\n"); bad++; }
+        if (kalign_check_msa(NULL, 0) == 0) { fprintf(stderr, "  check_msa(NULL) succeeded\n"); bad++; }
+        if (reformat_settings_msa(NULL, 1, 1) == 0) { fprintf(stderr, "  reformat_settings_msa(NULL) succeeded\n"); bad++; }
+        if (kalign_parse_seq_type(NULL, NULL) == 0) { fprintf(stderr, "  parse_seq_type(NULL, NULL) succeeded\n"); bad++; }
+        if (kalign_parse_seq_type("dna", &seq_type) != 0) { fprintf(stderr, "  parse_seq_type(dna) failed\n"); bad++; }
+        if (kalign_get_mode_preset("fast", 0, NULL, NULL, NULL) == 0) { fprintf(stderr, "  get_mode_preset(NULL outs) succeeded\n"); bad++; }
+        if (kalign(gaps, gap_len, 2, 1, KALIGN_TYPE_UNDEFINED, -1, -1, -1, NULL, NULL) == 0) { fprintf(stderr, "  kalign(NULL outs) succeeded\n"); bad++; }
+        if (kalign(gaps, gap_len, 2, 1, KALIGN_TYPE_UNDEFINED, -1, -1, -1, &aligned, &aln_len) == 0) { fprintf(stderr, "  kalign(gap-only sequence) succeeded\n"); bad++; }
+        if (kalign(empty, empty_len, 2, 1, KALIGN_TYPE_UNDEFINED, -1, -1, -1, &aligned, &aln_len) == 0) { fprintf(stderr, "  kalign(empty sequence) succeeded\n"); bad++; }
+        if (kalign(gaps, gap_len, 0, 1, KALIGN_TYPE_UNDEFINED, -1, -1, -1, &aligned, &aln_len) == 0) { fprintf(stderr, "  kalign(0 sequences) succeeded\n"); bad++; }
+
+        m = read_input(input);
+        if (!m) return -1;
+        if (kalign_msa_compare(m, m, NULL) == 0) { fprintf(stderr, "  msa_compare(NULL score) succeeded\n"); bad++; }
+        if (kalign_msa_compare(NULL, m, &score) == 0) { fprintf(stderr, "  msa_compare(NULL ref) succeeded\n"); bad++; }
+        kalign_free_msa(m);
+        kalign_free_msa(NULL);
+        kalign_clear_error();
+        return bad ? -1 : 0;
+}
+
 int main(int argc, char *argv[])
 {
         if (argc <= 1) {
@@ -826,6 +862,7 @@ int main(int argc, char *argv[])
                 {"kalign_check_msa",                test_check_msa},
                 {"reformat_settings_msa",           test_reformat_settings},
                 {"write fasta roundtrip",           test_write_roundtrip},
+                {"NULL and empty arguments",        test_null_arguments},
         };
 
         int n_tests = (int)(sizeof(tests) / sizeof(tests[0]));

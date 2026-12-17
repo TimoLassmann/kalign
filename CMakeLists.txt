@@ -13,7 +13,7 @@ include(GenerateExportHeader)
 
 set(KALIGN_LIBRARY_VERSION_MAJOR 4)
 set(KALIGN_LIBRARY_VERSION_MINOR 0)
-set(KALIGN_LIBRARY_VERSION_PATCH 0)
+set(KALIGN_LIBRARY_VERSION_PATCH 1)
 set(KALIGN_LIBRARY_VERSION_STRING ${KALIGN_LIBRARY_VERSION_MAJOR}.${KALIGN_LIBRARY_VERSION_MINOR}.${KALIGN_LIBRARY_VERSION_PATCH})
 
 # Shared-library ABI version, independent of the project version. Bump it
@@ -84,6 +84,19 @@ add_definitions(-DKALIGN_PFOR_MIN_CHUNK=${KALIGN_PFOR_MIN_CHUNK})
 option(KALIGN_WAVE "Wavefront SIMD (NEON/AVX2) DP passes, bit-identical to the scalar kernels (lib/src/aln_wave.c)" ON)
 if(KALIGN_WAVE)
   add_definitions(-DKALIGN_WAVE)
+endif()
+
+# Fuzzing (off by default): instruments everything for libFuzzer with
+# AddressSanitizer and UndefinedBehaviorSanitizer and builds the fuzz_<target>
+# binaries in tests/fuzz. Needs clang with libFuzzer (on macOS the Homebrew
+# llvm clang; Apple's clang has no libFuzzer). See tests/fuzz/README.md.
+option(KALIGN_FUZZ "Build the libFuzzer targets in tests/fuzz (clang only)" OFF)
+if(KALIGN_FUZZ)
+  if(NOT CMAKE_C_COMPILER_ID MATCHES "Clang")
+    message(FATAL_ERROR "KALIGN_FUZZ needs clang (-DCMAKE_C_COMPILER=clang)")
+  endif()
+  add_compile_options(-fsanitize=fuzzer-no-link,address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer -g -O1)
+  add_link_options(-fsanitize=address,undefined)
 endif()
 
 add_subdirectory(lib)
