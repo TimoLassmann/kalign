@@ -45,7 +45,23 @@
 	  line (60 columns).
 	- C library: new kalign_write_aligned and kalign_check_format; fixed
 	  find_package(kalign) and add_subdirectory for other projects.
-	- Alignments of clean input are unchanged (golden SHA-256 tests).
+	- Sequences of equal length are ordered by their residues, no longer by
+	  their names, before the guide tree is built. The alignment does not
+	  depend on the names any more and is the same for a file and a Python
+	  list. Some alignments change: on BAliBASE 3 49 of 386 (fast) and 224
+	  of 386 (accurate), with the same mean SP and TC scores.
+	- Output that cannot be written completely (a full disk) is an error;
+	  before, a cut file was left with exit status 0.
+	- Comparing: files whose rows differ in length are an error; before,
+	  they got a score, and a short row was read past its end.
+	- Several input files whose detected types differ can be aligned with
+	  --type (before: always an error).
+	- The confidence options with --mode fast or --add, input files with
+	  --add, a second -i, and --confidence-style without
+	  --confidence-threshold are errors; before, they were ignored.
+	- Python: the kalign.utils functions for identity, conservation and
+	  consensus ignore case ("a" and "A" were different residues), and
+	  ".", "_" and "~" are gaps there too.
 	- Tests: output_test and tests/python/test_output.py check residues,
 	  names and formats from one shared table; the fuzz targets check that
 	  no residue is lost; a consumer project is built against the library.

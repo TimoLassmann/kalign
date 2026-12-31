@@ -287,9 +287,7 @@ int kalign_write_msa(struct msa* msa, char* outfile, char* format)
                 }
                 RUN(finalise_alignment(msa));
         }
-        /* alnlen is 0 for sequences that were read but never aligned:
-           ALN_STATUS_UNKNOWN has the value of ALN_STATUS_FINAL */
-        if(msa->aligned != ALN_STATUS_FINAL || msa->alnlen == 0){
+        if(msa->aligned != ALN_STATUS_FINAL){
                 ERROR_MSG("Cannot produce msa output: Sequences are not aligned.");
         }
         /* LOG_MSG("Aligned? %d", msa->aligned); */
@@ -867,6 +865,27 @@ ERROR:
 
 
 
+/* Ends the output (outfile NULL: standard output). An incomplete file, e.g. on
+   a full disk, is an error: the C library reports it only here or in ferror. */
+int msa_close_output(FILE** f_ptr, const char* outfile)
+{
+        FILE* f = *f_ptr;
+        int bad = ferror(f);
+        *f_ptr = NULL;
+        if(outfile){
+                bad |= fclose(f);
+        }else{
+                bad |= fflush(f);
+        }
+        if(bad){
+                ERROR_MSG("Could not write all of %s: %s. The output is incomplete.",
+                          outfile ? outfile : "the output", errno ? strerror(errno) : "write error");
+        }
+        return OK;
+ERROR:
+        return FAIL;
+}
+
 int write_msa_fasta(struct msa* msa,char* outfile)
 {
         FILE* f_ptr = NULL;
@@ -878,6 +897,7 @@ int write_msa_fasta(struct msa* msa,char* outfile)
                 if((f_ptr = fopen(outfile, "w")) == NULL){
                         ERROR_MSG("Could not open output file %s: %s", outfile, strerror(errno));
                 }
+                errno = 0;
         }
 
         for(i = 0; i < msa->numseq;i++){
@@ -911,9 +931,7 @@ int write_msa_fasta(struct msa* msa,char* outfile)
                         fprintf(f_ptr,"\n");
                 }
         }
-        if(outfile){
-                fclose(f_ptr);
-        }
+        RUN(msa_close_output(&f_ptr, outfile));
 
         return OK;
 ERROR:
@@ -943,6 +961,7 @@ int write_msa_fasta_from_gaps(struct msa* msa,char* outfile)
                 if((f_ptr = fopen(outfile, "w")) == NULL){
                         ERROR_MSG("Could not open output file %s: %s", outfile, strerror(errno));
                 }
+                errno = 0;
         }
 
         for(i = 0; i < msa->numseq;i++){
@@ -960,10 +979,7 @@ int write_msa_fasta_from_gaps(struct msa* msa,char* outfile)
                         fputc('\n', f_ptr);
                 }
         }
-        if(outfile){
-                fclose(f_ptr);
-                f_ptr = NULL;
-        }
+        RUN(msa_close_output(&f_ptr, outfile));
         MFREE(row);
         return OK;
 ERROR:
@@ -1144,6 +1160,7 @@ int write_msa_clu(struct msa* msa,char* outfile)
                 if((f_ptr = fopen(outfile, "w")) == NULL){
                         ERROR_MSG("Could not open output file %s: %s", outfile, strerror(errno));
                 }
+                errno = 0;
         }
 
         RUN(column_names(msa, &names));
@@ -1260,10 +1277,9 @@ int write_msa_clu(struct msa* msa,char* outfile)
                 //fprintf(stdout,"%d %d %s\n",ol->seq_id,ol->block,ol->line);
 
         }
-        if(outfile){
-                fclose(f_ptr);
-        }
         free_line_buffer(lb);
+        lb = NULL;
+        RUN(msa_close_output(&f_ptr, outfile));
         free_column_names(names, msa->numseq);
         return OK;
 ERROR:
@@ -1318,6 +1334,7 @@ int write_msa_msf(struct msa* msa,char* outfile)
                 if((f_ptr = fopen(outfile, "w")) == NULL){
                         ERROR_MSG("Could not open output file %s: %s", outfile, strerror(errno));
                 }
+                errno = 0;
         }
 
         RUN(column_names(msa, &names));
@@ -1546,10 +1563,9 @@ int write_msa_msf(struct msa* msa,char* outfile)
                 //fprintf(stdout,"%d %d %s\n",ol->seq_id,ol->block,ol->line);
                 fprintf(f_ptr, "%s\n", ol->line);
         }
-        if(outfile){
-                fclose(f_ptr);
-        }
         free_line_buffer(lb);
+        lb = NULL;
+        RUN(msa_close_output(&f_ptr, outfile));
         free_column_names(names, msa->numseq);
         return OK;
 ERROR:

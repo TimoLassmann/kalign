@@ -18,6 +18,7 @@ int alloc_msa(struct msa** msa, int numseq)
         m->num_profiles = 0;
         m->L = ALPHA_UNDEFINED;
         m->biotype = ALN_BIOTYPE_UNDEF;
+        m->mixed_types = 0;
         m->aligned = 0;
         m->alnlen = 0;
         m->defer_finalise = 0;

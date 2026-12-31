@@ -100,7 +100,9 @@ def test_written_alignment(fmt, tmp_path, monkeypatch):
     else:
         rows, ids = kalign.io.read_sequences(path)
         assert rows == ROWS
-        assert ids == (["a", "a", "b", "a_2"] if fmt == "fasta" else ["a", "a_3", "b", "a_2"])
+        assert ids == (
+            ["a", "a", "b", "a_2"] if fmt == "fasta" else ["a", "a_3", "b", "a_2"]
+        )
 
 
 def test_write_to_handle_equals_file(tmp_path):
@@ -142,9 +144,20 @@ def test_add_opens_columns_and_keeps_residues(tmp_path):
 
 
 def test_same_alignment_from_list_and_file():
-    names_rows = kalign.align_from_file(str(DATA / "BB11001.tfa"))
-    sequences = kalign.io.read_fasta(DATA / "BB11001.tfa")
-    assert kalign.align(sequences) == names_rows.sequences
+    """Also when sequences of equal length have names in another order."""
+    path = str(DATA / "BB40023.tfa")
+    assert (
+        kalign.align(kalign.io.read_fasta(path))
+        == kalign.align_from_file(path).sequences
+    )
+
+
+def test_compare_says_why_it_failed(tmp_path):
+    (tmp_path / "r.fa").write_text(">a\nMKTAYIAKQR\n>b\nMKTA--AKQR\n")
+    (tmp_path / "t.fa").write_text(">a\nMKTAYIAKQR\n>b\nMKTAAKQR\n")
+    for compare in (kalign.compare, kalign.compare_detailed):
+        with pytest.raises(RuntimeError, match="test alignment is not aligned"):
+            compare(str(tmp_path / "r.fa"), str(tmp_path / "t.fa"))
 
 
 def test_warnings_as_errors():

@@ -74,7 +74,7 @@ int print_kalign_help(char * argv[])
         fprintf(stdout,"%*s%-*s: %s %s\n",3,"",MESSAGE_MARGIN-3,"--fill-in 0-3","Place unaligned consensus residues (0 off, 1 realign, 2 project, 3 attach)." ,"[fitted]");
         fprintf(stdout,"%*s%-*s: %s %s\n",3,"",MESSAGE_MARGIN-3,"--fill-anchor-frac F","With --fill-in 1 or 2: an anchor needs >= F*numseq residues (min 2; 0-1)." ,"[fitted]");
 
-        fprintf(stdout,"\nConfidence (per-column confidence exists only with --mode accurate;\nwith --mode fast these options have no effect):\n\n");
+        fprintf(stdout,"\nConfidence (only with --mode accurate):\n\n");
         fprintf(stdout,"%*s%-*s: %s %s\n",3,"",MESSAGE_MARGIN-3,"--confidence-threshold","Mask columns below this confidence (0-1)." ,"[off]");
         fprintf(stdout,"%*s%-*s: %s %s\n",3,"",MESSAGE_MARGIN-3,"--confidence-style","Masking style: lowercase or remove." ,"[lowercase]");
         fprintf(stdout,"%*s%-*s: %s %s\n",3,"",MESSAGE_MARGIN-3,"--confidence-output","Write per-column confidence to file." ,"[off]");
@@ -192,6 +192,7 @@ int main(int argc, char *argv[])
         int version = 0;
         int c;
         int showw = 0;
+        int conf_style_set = 0;
         struct parameters* param = NULL;
         char* in = NULL;
         char* in_type = NULL;
@@ -317,6 +318,7 @@ int main(int argc, char *argv[])
                            !(param->confidence_threshold >= 0.0f && param->confidence_threshold <= 1.0f)){
                                 ERROR_MSG("--confidence-threshold must be a number in [0, 1], got '%s'", optarg);
                         }
+                        if(!accurate_only_opt) accurate_only_opt = "--confidence-threshold";
                         break;
                 case OPT_CONF_STYLE:
                         if(strcmp(optarg, "remove") == 0){
@@ -326,9 +328,12 @@ int main(int argc, char *argv[])
                         }else{
                                 ERROR_MSG("--confidence-style must be 'lowercase' or 'remove', got '%s'", optarg);
                         }
+                        conf_style_set = 1;
+                        if(!accurate_only_opt) accurate_only_opt = "--confidence-style";
                         break;
                 case OPT_CONF_OUTPUT:
                         param->confidence_output = optarg;
+                        if(!accurate_only_opt) accurate_only_opt = "--confidence-output";
                         break;
                 case OPT_ADD:
                         param->add_file = optarg;
@@ -344,6 +349,9 @@ int main(int argc, char *argv[])
                         version = 1;
                         break;
                 case 'i':
+                        if(in){
+                                ERROR_MSG("-i/--input was given twice (%s, %s). List several input files without -i: kalign a.fa b.fa -o out.fa", in, optarg);
+                        }
                         in = optarg;
                         break;
                 case 'o':
@@ -407,6 +415,9 @@ int main(int argc, char *argv[])
                    param->fill_in != KALIGN_FILL_REALIGN && param->fill_in != KALIGN_FILL_PROJECT){
                         ERROR_MSG("--fill-anchor-frac needs --fill-in 1 or --fill-in 2.");
                 }
+                if(conf_style_set && param->confidence_threshold <= 0.0f){
+                        ERROR_MSG("--confidence-style needs --confidence-threshold above 0.");
+                }
         }
 
         param->num_infiles = 0;
@@ -428,7 +439,9 @@ int main(int argc, char *argv[])
                 if(add_conflict){
                         ERROR_MSG("%s cannot be used with --add: adding sequences uses its own settings.", add_conflict);
                 }
-                param->num_infiles = 0;  /* not using normal input */
+                if(param->num_infiles){
+                        ERROR_MSG("-i and other input files cannot be used with --add: give the alignment with --existing and the new sequences with --add.");
+                }
         }else if(param->add_file != NULL || param->existing_file != NULL){
                 LOG_MSG("Both --add and --existing must be specified together.");
                 free_parameters(param);
@@ -523,11 +536,6 @@ int run_kalign(struct parameters* param)
            kalign_get_mode_preset auto-selects protein vs nucleotide
            based on the detected biotype. */
         const char* mode = param->mode ? param->mode : "fast";
-        if(!mode_is_accurate(mode) &&
-           (param->confidence_threshold > 0.0f || param->confidence_output != NULL) &&
-           !param->quiet){
-                WARNING_MSG("Per-column confidence needs --mode accurate; the confidence options have no effect with --mode fast.");
-        }
         if(!kalign_mode_size_ok(mode, kalign_msa_get_biotype(msa), msa->numseq)){
                 WARNING_MSG("Mode '%s' is not feasible above %d sequences (input: %d). Use --mode fast.",
                             mode, KALIGN_ACCURATE_MAX_SEQ, msa->numseq);

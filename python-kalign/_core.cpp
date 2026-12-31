@@ -165,7 +165,7 @@ float compare_msa_files(const std::string& reference_file, const std::string& te
     kalign_free_msa(test);
 
     if (result != 0) {
-        throw std::runtime_error("MSA comparison failed");
+        throw std::runtime_error(with_reason("MSA comparison failed"));
     }
 
     library_warnings.raise();
@@ -199,7 +199,7 @@ py::dict compare_detailed_files(const std::string& reference_file,
     kalign_free_msa(test);
 
     if (result != 0) {
-        throw std::runtime_error("Detailed MSA comparison failed");
+        throw std::runtime_error(with_reason("Detailed MSA comparison failed"));
     }
 
     library_warnings.raise();
@@ -248,7 +248,7 @@ py::dict compare_detailed_with_mask_files(const std::string& reference_file,
     kalign_free_msa(test);
 
     if (result != 0) {
-        throw std::runtime_error("Detailed MSA comparison with mask failed");
+        throw std::runtime_error(with_reason("Detailed MSA comparison with mask failed"));
     }
 
     library_warnings.raise();

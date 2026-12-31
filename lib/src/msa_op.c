@@ -3,9 +3,11 @@
 #include "alphabet.h"
 
 #include <ctype.h>
+#include <errno.h>
 #include <string.h>
 
 #include "msa_alloc.h"
+#include "msa_io.h"
 #define MSA_OP_IMPORT
 #include "msa_op.h"
 #include "sl_tree.h"
@@ -95,9 +97,8 @@ int merge_msa(struct msa** dest, struct msa* src)
                 /* d = alloc_msa(); */
         }
         if(d->biotype != ALN_BIOTYPE_UNDEF){
-        /* if(d->L != ALPHA_UNDEFINED){ */
                 if(d->biotype != src->biotype){
-                        ERROR_MSG("Input alignments have different alphabets");
+                        d->mixed_types = 1;     /* an error in kalign_align_full unless the user sets the type */
                 }
         }
         if(d->aligned != 0 && d->aligned != ALN_STATUS_UNKNOWN){
@@ -593,6 +594,7 @@ int kalign_arr_to_msa(char** input_sequences, int* len, int numseq,struct msa** 
         msa->num_profiles = 0;
         msa->L = ALPHA_UNDEFINED;
         msa->biotype = ALN_BIOTYPE_UNDEF;
+        msa->mixed_types = 0;
         msa->aligned = 0;
         msa->alnlen = 0;
         msa->defer_finalise = 0;
@@ -722,6 +724,34 @@ ERROR:
         return FAIL;
 }
 
+/* For alignments read from a file: sets alnlen and the gapped rows. Rows of
+   equal length without gaps are an alignment as they are; rows of different
+   length are an error. what names the alignment in the message. */
+int finalise_input_alignment(struct msa* msa, const char* what)
+{
+        if(msa->aligned == ALN_STATUS_ALIGNED){
+                RUN(finalise_alignment(msa));
+        }
+        if(msa->aligned != ALN_STATUS_FINAL){
+                ASSERT(msa->numseq > 0, "The %s alignment has no sequences.", what);
+                for(int i = 0; i < msa->numseq; i++){
+                        const struct msa_seq* s = msa->sequences[i];
+                        int gaps = 0;
+                        for(int j = 0; j <= s->len; j++){
+                                gaps += s->gaps[j];
+                        }
+                        if(gaps || s->len != msa->sequences[0]->len){
+                                ERROR_MSG("The %s alignment is not aligned: its rows have different lengths.", what);
+                        }
+                }
+                msa->alnlen = msa->sequences[0]->len;
+                msa->aligned = ALN_STATUS_FINAL;
+        }
+        return OK;
+ERROR:
+        return FAIL;
+}
+
 int make_linear_sequence(struct msa_seq* seq, char* linear_seq, int* out_len)
 {
         int c,j,f;
@@ -814,12 +844,13 @@ int kalign_write_confidence(struct msa* msa, const char* path)
         if(!fp){
                 ERROR_MSG("Cannot open %s for writing", path);
         }
+        errno = 0;
 
         for(col = 0; col < msa->alnlen; col++){
                 fprintf(fp, "%.4f\n", msa->col_confidence[col]);
         }
 
-        fclose(fp);
+        RUN(msa_close_output(&fp, path));
         return OK;
 ERROR:
         if(fp) fclose(fp);

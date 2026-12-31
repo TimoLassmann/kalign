@@ -10,7 +10,7 @@ struct rng_state;
 #define EXTERN extern
 #endif
 
-EXTERN int msa_sort_len_name(struct msa *m);
+EXTERN int msa_sort_len_seq(struct msa *m);
 EXTERN int msa_sort_rank(struct msa *m);
 EXTERN int msa_shuffle_seq(struct msa *m, struct rng_state* rng);
 #undef MSA_SORT_IMPORT

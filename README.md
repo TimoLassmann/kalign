@@ -108,8 +108,7 @@ Fast mode only:
 --tgpe         Terminal gap extension penalty (overrides the fitted setting).
 ```
 
-Confidence (used by `--mode accurate`; in fast mode they have no effect and
-Kalign warns):
+Confidence (only with `--mode accurate`; an error in fast mode):
 
 ```
 --confidence-threshold F  Mask columns below this confidence (0-1). [off]

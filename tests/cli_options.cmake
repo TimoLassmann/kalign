@@ -71,7 +71,8 @@ foreach(mode accurate recall)
 endforeach()
 
 # 2. accurate-only options with fast / default / no mode
-set(acc_only "--fill-in|1" "--fill-anchor-frac|0.5")
+set(acc_only "--fill-in|1" "--fill-anchor-frac|0.5" "--confidence-threshold|0.5" "--confidence-style|remove"
+    "--confidence-output|${OUT}/conf.txt")
 foreach(opt IN LISTS acc_only)
   string(REPLACE "|" ";" optl "${opt}")
   list(GET optl 0 name)
@@ -100,6 +101,7 @@ expect_error("--vsm-kappa needs --vsm-mode 1" ${base} --vsm-kappa 0.5)
 expect_error("--vsm-dzero needs --vsm-mode 1" ${base} --vsm-mode 0 --vsm-dzero 0.5)
 expect_error("--fill-anchor-frac needs --fill-in 1 or --fill-in 2" ${base} --mode accurate --fill-anchor-frac 0.5)
 expect_error("--fill-anchor-frac needs --fill-in 1 or --fill-in 2" ${base} --mode accurate --fill-in 3 --fill-anchor-frac 0.5)
+expect_error("--confidence-style needs --confidence-threshold" ${base} --mode accurate --confidence-style remove)
 expect_error("Unknown mode: 'bogus'" ${base} --mode bogus)
 
 # 4. no input
@@ -126,7 +128,7 @@ run_kalign(rc msg -i "${prot}" -o "${OUT}/base.fa" -n 1 -q)
 file(WRITE "${OUT}/new.fa" ">added_one\nMKTAYIAKQRQISFVKSHFSRQ\n")
 set(add_base --add "${OUT}/new.fa" --existing "${OUT}/base.fa" -o "${OUT}/added.fa" -n 1 -q)
 set(add_conflicts "--mode|fast" "--mode|accurate" "--gpo|5" "--gpe|1" "--tgpe|1" "--vsm-mode|1"
-    "--vsm-kappa|0.5" "--vsm-dzero|0.5" "--fill-in|1" "--fill-anchor-frac|0.5")
+    "--vsm-kappa|0.5" "--vsm-dzero|0.5" ${acc_only})
 foreach(opt IN LISTS add_conflicts)
   string(REPLACE "|" ";" optl "${opt}")
   list(GET optl 0 name)
@@ -134,6 +136,19 @@ foreach(opt IN LISTS add_conflicts)
                ${add_base} ${optl})
 endforeach()
 expect_ok(${add_base})
+expect_error("cannot be used with --add: give the alignment with --existing" ${add_base} -i "${prot}")
+expect_error("cannot be used with --add: give the alignment with --existing" ${add_base} "${prot}")
+
+# several input files: listed, not as a second -i; --type decides when they look different
+file(WRITE "${OUT}/dna_like.fa" ">g1\nGATTACAGATTACA\n>g2\nGATTACAGATACA\n")
+expect_error("was given twice" -i "${prot}" -i "${OUT}/new.fa" -o "${o}" -q)
+expect_error("different sequence types" "${prot}" "${OUT}/dna_like.fa" -o "${o}" -q)
+expect_ok("${prot}" "${OUT}/dna_like.fa" -o "${o}" -q --type protein)
+file(STRINGS "${o}" hdr REGEX "^>")
+list(LENGTH hdr nh)
+if(NOT nh EQUAL 6)
+  fail("two input files of 4 and 2 sequences: ${nh} written")
+endif()
 expect_error("Both --add and --existing must be specified together" --add "${OUT}/new.fa" -o "${o}" -q)
 
 # 7. valid commands, fast and accurate
@@ -154,7 +169,7 @@ foreach(c "|--gpo;2" "|--gpe;3" "|--tgpe;0" "|--vsm-mode;1" "--vsm-mode;1|--vsm-
   string(SUBSTRING "${c}" 0 ${p} before)
   math(EXPR p "${p} + 1")
   string(SUBSTRING "${c}" ${p} -1 opt)
-  set(input "${dna}")
+  set(input "${DATA}/BB40023.tfa")
   if(before MATCHES "accurate")
     set(input "${DATA}/sl_ties/t1.fa")
   endif()
@@ -168,19 +183,9 @@ foreach(c "|--gpo;2" "|--gpe;3" "|--tgpe;0" "|--vsm-mode;1" "--vsm-mode;1|--vsm-
     message(STATUS "ok   [${opt}] acts")
   endif()
 endforeach()
-# confidence options with fast: allowed, warns
-run_kalign(rc msg -i "${prot}" -o "${o}" -n 1 --mode fast --confidence-threshold 0.5)
-if(NOT rc EQUAL 0 OR NOT msg MATCHES "confidence needs --mode accurate")
-  fail("--confidence-threshold with fast: exit ${rc}, expected success with a warning\n${msg}")
-else()
-  message(STATUS "ok   confidence options with fast warn")
-endif()
-
 # mixed-case mode names follow the same rules
 expect_error("--gpo cannot be used with --mode accurate" ${base} --mode ACCURATE --gpo 5)
 expect_error("--fill-in cannot be used with --mode fast" ${base} --mode Fast --fill-in 1)
-# confidence-style alone with fast: allowed
-expect_ok(${base} --mode fast --confidence-style remove)
 # protein input from stdin
 execute_process(COMMAND "${KALIGN}" -i - -o "${o}" -n 1 -q
                 INPUT_FILE "${prot}" RESULT_VARIABLE rc OUTPUT_VARIABLE so ERROR_VARIABLE se)

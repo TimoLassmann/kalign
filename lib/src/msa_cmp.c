@@ -255,20 +255,8 @@ int kalign_msa_compare(struct msa *r, struct msa *t,  float *score)
 
 
 
-        if(r->aligned == ALN_STATUS_ALIGNED){
-                RUN(finalise_alignment(r));
-        }
-
-        if(t->aligned == ALN_STATUS_ALIGNED){
-                RUN(finalise_alignment(t));
-        }
-
-        if(r->alnlen == 0 && r->numseq > 0){
-                r->alnlen = r->sequences[0]->len;
-        }
-        if(t->alnlen == 0 && t->numseq > 0){
-                t->alnlen = t->sequences[0]->len;
-        }
+        RUN(finalise_input_alignment(r, "reference"));
+        RUN(finalise_input_alignment(t, "test"));
 
         RUN(sort_msa_for_comparison(r));
         RUN(sort_msa_for_comparison(t));
@@ -629,24 +617,8 @@ int kalign_msa_compare_detailed(struct msa *r, struct msa *t,
         ASSERT(t != NULL, "No test alignment");
         ASSERT(out != NULL, "No output struct");
 
-        if(r->aligned == ALN_STATUS_ALIGNED){
-                RUN(finalise_alignment(r));
-        }
-        if(t->aligned == ALN_STATUS_ALIGNED){
-                RUN(finalise_alignment(t));
-        }
-
-        /* Handle references read from file that had no gaps:
-           detect_aligned() sets ALN_STATUS_UNKNOWN when all sequences are
-           the same length with no gap characters. In that case alnlen is
-           still 0 but the sequences are stored verbatim in seq and the
-           alignment length equals the sequence length. */
-        if(r->alnlen == 0 && r->numseq > 0){
-                r->alnlen = r->sequences[0]->len;
-        }
-        if(t->alnlen == 0 && t->numseq > 0){
-                t->alnlen = t->sequences[0]->len;
-        }
+        RUN(finalise_input_alignment(r, "reference"));
+        RUN(finalise_input_alignment(t, "test"));
 
         RUN(sort_msa_for_comparison(r));
         RUN(sort_msa_for_comparison(t));
@@ -689,19 +661,8 @@ int kalign_msa_compare_with_mask(struct msa *r, struct msa *t,
         ASSERT(scored_cols != NULL, "No column mask");
         ASSERT(out != NULL, "No output struct");
 
-        if(r->aligned == ALN_STATUS_ALIGNED){
-                RUN(finalise_alignment(r));
-        }
-        if(t->aligned == ALN_STATUS_ALIGNED){
-                RUN(finalise_alignment(t));
-        }
-
-        if(r->alnlen == 0 && r->numseq > 0){
-                r->alnlen = r->sequences[0]->len;
-        }
-        if(t->alnlen == 0 && t->numseq > 0){
-                t->alnlen = t->sequences[0]->len;
-        }
+        RUN(finalise_input_alignment(r, "reference"));
+        RUN(finalise_input_alignment(t, "test"));
 
         RUN(sort_msa_for_comparison(r));
         RUN(sort_msa_for_comparison(t));

@@ -3,17 +3,22 @@
  *     sequences come from a file, from arrays or through the command line;
  *  2. every output format reads back as the same alignment, with usable names;
  *  3. file layouts of other programs are read correctly;
+ *     incomplete output and files that are not aligned are errors, and names
+ *     do not change an alignment;
  *  4. --add keeps every residue and every column of the existing alignment.
  * Arguments: kalign binary, tests/data, scratch file prefix. */
 
 #include <ctype.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 
 #include "tldevel.h"
 #include "msa_struct.h"
 #include "msa_op.h"
+#include "msa_cmp.h"
 #include "kalign/kalign.h"
 
 #define MAX_SEQ 64
@@ -288,6 +293,85 @@ static void test_formats(void)
         kalign_free_msa(msa);
 }
 
+/* a full disk (here: a limit on the file size) is an error, not a cut file */
+static void test_incomplete_output(void)
+{
+        const char* formats[] = {"fasta", "clu", "msf"};
+        char* names[] = {"a", "b"};
+        char row[20001];
+        char* rows[] = {row, row};
+        struct rlimit old, small;
+        void (*handler)(int) = signal(SIGXFSZ, SIG_IGN);
+
+        memset(row, 'A', 20000);
+        row[20000] = 0;
+        getrlimit(RLIMIT_FSIZE, &old);
+        small = old;
+        small.rlim_cur = 4096;
+        for(int f = 0; f < 3; f++){
+                kalign_clear_error();
+                setrlimit(RLIMIT_FSIZE, &small);
+                const int rc = kalign_write_aligned(rows, names, 2, path_out, formats[f]);
+                setrlimit(RLIMIT_FSIZE, &old);
+                CHECK(rc != 0 && strstr(kalign_last_error(), "incomplete"), "%s: cut output, status %d, '%s'",
+                      formats[f], rc, kalign_last_error());
+        }
+        signal(SIGXFSZ, handler);
+}
+
+/* files that are not alignments are not compared (the short row must not be
+   read past its end); rows of equal length without gaps are an alignment */
+static void test_compare_unaligned(void)
+{
+        const char* ref = ">a\nMKTAYIAKQR\n>b\nMKTA--AKQR\n";
+        const char* test[] = {">a\nMKTAYIAKQR\n>b\nMKTAAKQR\n", ">a\nMKTAYIAKQR\n>b\nMKTA-AKQR\n",
+                              ">a\nMKTAYIAKQR\n>b\nMKTAYIAKQK\n"};
+        for(int i = 0; i < 3; i++){
+                for(int swap = 0; swap < 2; swap++){
+                        struct msa* r = NULL;
+                        struct msa* t = NULL;
+                        struct poar_score s;
+                        float score = -1.0f;
+                        write_file(path_in, i == 2 ? test[2] : ref);
+                        write_file(path_out, test[i]);
+                        CHECK(kalign_read_input(swap ? path_out : path_in, &r, 1) == 0 &&
+                              kalign_read_input(swap ? path_in : path_out, &t, 1) == 0, "case %d not read", i);
+                        kalign_clear_error();
+                        const int rc = kalign_msa_compare(r, t, &score);
+                        CHECK(i == 2 ? rc == 0 && score == 100.0f : rc != 0 && strstr(kalign_last_error(), "is not aligned"),
+                              "compare, case %d: status %d, score %f, '%s'", i, rc, score, kalign_last_error());
+                        CHECK((kalign_msa_compare_detailed(r, t, -1.0f, &s) == 0) == (i == 2), "compare_detailed, case %d", i);
+                        kalign_free_msa(r);
+                        kalign_free_msa(t);
+                }
+        }
+}
+
+/* names do not change an alignment: here all are the same */
+static void test_names_do_not_matter(const char* data)
+{
+        const char* modes[] = {"fast", "accurate"};
+        char path[2000];
+        snprintf(path, sizeof(path), "%s/BB30014.tfa", data);
+        for(int m = 0; m < 2; m++){
+                struct msa* a = NULL;
+                struct msa* b = NULL;
+                CHECK(kalign_read_input(path, &a, 1) == 0 && kalign_read_input(path, &b, 1) == 0, "%s not read", path);
+                for(int i = 0; i < b->numseq; i++){
+                        snprintf(b->sequences[i]->name, MSA_NAME_LEN, "x");
+                }
+                CHECK(kalign_align_mode(a, modes[m], KALIGN_SEQ_AUTO, 1) == 0 &&
+                      kalign_align_mode(b, modes[m], KALIGN_SEQ_AUTO, 1) == 0, "%s not aligned", path);
+                int same = a->alnlen == b->alnlen;
+                for(int i = 0; same && i < a->numseq; i++){
+                        same = strcmp(a->sequences[i]->seq, b->sequences[i]->seq) == 0;
+                }
+                CHECK(same, "%s: the names change the alignment", modes[m]);
+                kalign_free_msa(a);
+                kalign_free_msa(b);
+        }
+}
+
 /* --- 4. --add */
 
 /* The rows of the existing alignment (n of length len) must be in the result
@@ -412,6 +496,9 @@ int main(int argc, char* argv[])
 
         test_input_rules(table);
         test_formats();
+        test_incomplete_output();
+        test_compare_unaligned();
+        test_names_do_not_matter(argv[2]);
         test_add(argv[2]);
         if(n_fail){
                 fprintf(stderr, "%d check(s) failed\n", n_fail);
