@@ -41,11 +41,9 @@ struct parameters*init_param(void)
         param->vsm_mode = -1;
         param->vsm_kappa = -1.0f;
         param->vsm_dzero = -1.0f;
-        param->guide_dist = -1;
         param->nthreads = get_default_thread_count();
         param->fill_in = -1;
         param->fill_anchor_frac = -1.0f;
-        param->fill_support = 0;
         param->mode = NULL;
         param->quiet = 0;
         param->out_format = 0;
@@ -72,21 +70,4 @@ void free_parameters(struct parameters* param)
                 }
                 MFREE(param);
         }
-}
-
-int check_msa_format_string(char* format)
-{
-        if(format){
-                if(strcasecmp(format,"fasta") != 0 &&
-                   strcasecmp(format,"fa") != 0 &&
-                   strcasecmp(format,"afa") != 0 &&
-                   strcasecmp(format,"msf") != 0 &&
-                   strcasecmp(format,"clu") != 0 &&
-                   strcasecmp(format,"clustal") != 0){
-                        ERROR_MSG("Format %s not recognized.",format);
-                }
-        }
-        return OK;
-ERROR:
-        return FAIL;
 }

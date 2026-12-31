@@ -1,0 +1,10 @@
+# A project that uses Kalign as a library (see run.cmake).
+cmake_minimum_required(VERSION 3.18)
+project(kalign_consumer C)
+if(KALIGN_SOURCE)
+  add_subdirectory("${KALIGN_SOURCE}" kalign)
+else()
+  find_package(kalign REQUIRED)
+endif()
+add_executable(consumer main.c)
+target_link_libraries(consumer PRIVATE kalign::kalign)

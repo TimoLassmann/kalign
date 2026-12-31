@@ -194,11 +194,9 @@ class TestIOModule:
         assert hasattr(kalign.io, "write_stockholm")
         assert hasattr(kalign.io, "write_phylip")
 
-    def test_io_functions_require_biopython(self):
-        """Test that I/O functions require Biopython and fail gracefully."""
-        with patch.dict("sys.modules", {"Bio": None, "Bio.SeqIO": None}):
-            with pytest.raises(ImportError, match="Biopython required"):
-                kalign.io.read_fasta("test.fasta")
+    def test_missing_file(self):
+        with pytest.raises(FileNotFoundError):
+            kalign.io.read_fasta("test.fasta")
 
 
 class TestUtilsModule:

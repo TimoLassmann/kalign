@@ -1,53 +1,108 @@
 """
 I/O helper functions for reading and writing sequence alignments.
 
-This module provides convenient functions for reading sequences from files
-and writing alignments in various formats, with optional Biopython integration.
+Files are read by the C library, by the same code as the kalign command line,
+and FASTA, MSF and Clustal are written by it. No other package is needed.
 """
 
+import os
+import tempfile
 from pathlib import Path
 from typing import List, Optional, TextIO, Tuple, Union
+
+from . import _core
+
+# Names accepted for output (case-insensitive)
+_OUTPUT_FORMATS = {
+    "fasta": "fasta",
+    "fa": "fasta",
+    "afa": "fasta",
+    "msf": "msf",
+    "clu": "clustal",
+    "clustal": "clustal",
+    "aln": "clustal",
+    "stockholm": "stockholm",
+    "sto": "stockholm",
+    "phylip": "phylip",
+    "phy": "phylip",
+}
+# Those written by the C library
+_LIBRARY_FORMATS = ("fasta", "msf", "clustal")
+
+# Line length of the C library's FASTA output
+_FASTA_LINE_LENGTH = 60
+
+
+def _check_alignment(alignment, ids):
+    """Return the row names after checking that alignment and ids fit together."""
+    if not alignment:
+        raise ValueError("Empty alignment provided")
+    if ids is None:
+        ids = [f"seq{i}" for i in range(len(alignment))]
+    elif len(ids) != len(alignment):
+        raise ValueError(
+            f"Number of IDs ({len(ids)}) must match alignment length ({len(alignment)})"
+        )
+    if len({len(seq) for seq in alignment}) != 1:
+        raise ValueError("The rows of an alignment must have the same length")
+    for seq_id in ids:
+        if "\n" in seq_id or "\r" in seq_id:
+            raise ValueError(f"Sequence ID contains a line break: {seq_id!r}")
+    return list(ids)
+
+
+def _write_text(path, text):
+    if hasattr(path, "write"):
+        path.write(text)
+    else:
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(text)
+
+
+def _render_with_library(alignment, ids, fmt):
+    """The C library's output as a string."""
+    with tempfile.TemporaryDirectory(prefix="kalign-") as tmp:
+        # MSF output names the file; "stdout" is what the command line writes
+        tmp_path = os.path.join(tmp, "stdout")
+        _core.write_aligned(alignment, ids, tmp_path, fmt)
+        return Path(tmp_path).read_bytes().decode("utf-8", errors="replace")
+
+
+def _write_with_library(alignment, path, ids, fmt):
+    ids = _check_alignment(alignment, ids)
+    if hasattr(path, "write"):
+        path.write(_render_with_library(alignment, ids, fmt))
+    else:
+        _core.write_aligned(alignment, ids, os.fspath(path), fmt)
 
 
 def read_fasta(path: Union[str, Path]) -> List[str]:
     """
-    Read FASTA file and return sequences as list of strings.
+    Read a sequence file and return the sequences as a list of strings.
 
     Parameters
     ----------
     path : str or Path
-        Path to FASTA file
+        Path to a FASTA file (MSF and Clustal files are recognised too)
 
     Returns
     -------
     list of str
-        List of sequences (without headers)
+        List of sequences (without headers). Gaps are kept, as "-".
 
     Raises
     ------
-    ImportError
-        If Biopython is not installed
     FileNotFoundError
         If file doesn't exist
+    ValueError
+        If the file cannot be read as FASTA, MSF or Clustal
 
     Examples
     --------
     >>> sequences = kalign.io.read_fasta("sequences.fasta")
     >>> aligned = kalign.align(sequences)
     """
-    try:
-        from Bio import SeqIO
-    except ImportError as e:
-        raise ImportError(
-            "Biopython required for FASTA I/O. Run: pip install kalign-python[io]"
-        ) from e
-
-    path = Path(path)
-    if not path.exists():
-        raise FileNotFoundError(f"File not found: {path}")
-
-    with open(path, "r") as handle:
-        return [str(record.seq) for record in SeqIO.parse(handle, "fasta")]
+    return read_sequences(path)[0]
 
 
 def read_sequences(
@@ -59,84 +114,55 @@ def read_sequences(
     Parameters
     ----------
     path : str or Path
-        Path to sequence file
+        Path to a FASTA, MSF or Clustal file
     format : str, optional
-        File format. Options: "auto", "fasta", "genbank", "embl", "swiss".
-        Default "auto" attempts to detect format from file extension.
+        "auto" (default), "fasta", "msf" or "clustal". The format is always
+        recognised from the content of the file.
 
     Returns
     -------
     sequences : list of str
-        List of sequences
+        List of sequences. Gaps are kept, as "-".
     ids : list of str
-        List of sequence IDs
+        List of sequence IDs (first word of each header)
 
     Raises
     ------
-    ImportError
-        If Biopython is not installed
     FileNotFoundError
         If file doesn't exist
     ValueError
-        If format is unsupported or auto-detection fails
+        If format is unsupported or the file cannot be read
 
     Examples
     --------
     >>> sequences, ids = kalign.io.read_sequences("data.fasta")
     >>> aligned = kalign.align(sequences, fmt="biopython", ids=ids)
     """
-    try:
-        from Bio import SeqIO
-    except ImportError as e:
-        raise ImportError(
-            "Biopython required for sequence I/O. Run: pip install kalign-python[io]"
-        ) from e
-
+    if (
+        format.lower() != "auto"
+        and _OUTPUT_FORMATS.get(format.lower()) not in _LIBRARY_FORMATS
+    ):
+        raise ValueError(
+            f"Unsupported format: {format}. Kalign reads FASTA, MSF and Clustal; "
+            "convert other files first."
+        )
     path = Path(path)
     if not path.exists():
         raise FileNotFoundError(f"File not found: {path}")
 
-    # Auto-detect format from extension
-    if format == "auto":
-        ext = path.suffix.lower()
-        format_map = {
-            ".fasta": "fasta",
-            ".fa": "fasta",
-            ".fas": "fasta",
-            ".fna": "fasta",
-            ".ffn": "fasta",
-            ".faa": "fasta",
-            ".gb": "genbank",
-            ".gbk": "genbank",
-            ".embl": "embl",
-            ".swiss": "swiss",
-        }
-        format = format_map.get(ext, "fasta")  # Default to FASTA
-
-    try:
-        with open(path, "r") as handle:
-            records = list(SeqIO.parse(handle, format))
-
-        sequences = [str(record.seq) for record in records]
-        ids = [record.id for record in records]
-
-        return sequences, ids
-
-    except Exception as e:
-        raise ValueError(f"Failed to parse file as {format}: {e}")
+    names, sequences = _core.read_sequences(str(path))
+    ids = [(name.split(None, 1) or [""])[0] for name in names]
+    return sequences, ids
 
 
 def write_fasta(
     alignment: List[str],
     path: Union[str, Path, TextIO],
     ids: Optional[List[str]] = None,
-    line_length: int = 80,
+    line_length: int = _FASTA_LINE_LENGTH,
 ) -> None:
     """
     Write aligned sequences to FASTA format.
-
-    This function doesn't require Biopython and is used as the default
-    writer for FASTA format.
 
     Parameters
     ----------
@@ -147,37 +173,26 @@ def write_fasta(
     ids : list of str, optional
         Sequence IDs. If None, generates seq0, seq1, etc.
     line_length : int, optional
-        Maximum line length for sequence lines (default: 80)
+        Maximum line length for sequence lines (default: 60, as the command
+        line writes)
 
     Examples
     --------
     >>> aligned = kalign.align(sequences)
     >>> kalign.io.write_fasta(aligned, "output.fasta", ids=["seq1", "seq2"])
     """
-    if not alignment:
-        raise ValueError("Empty alignment provided")
-
-    if ids is None:
-        ids = [f"seq{i}" for i in range(len(alignment))]
-    elif len(ids) != len(alignment):
-        raise ValueError(
-            f"Number of IDs ({len(ids)}) must match alignment length ({len(alignment)})"
-        )
-
-    def write_to_handle(handle):
-        for seq_id, seq in zip(ids, alignment):
-            handle.write(f">{seq_id}\n")
-            # Write sequence with line wrapping
-            for i in range(0, len(seq), line_length):
-                handle.write(seq[i : i + line_length] + "\n")
-
-    if hasattr(path, "write"):
-        # File-like object
-        write_to_handle(path)
-    else:
-        # File path
-        with open(path, "w") as handle:
-            write_to_handle(handle)
+    if line_length < 1:
+        raise ValueError("line_length must be at least 1")
+    if line_length == _FASTA_LINE_LENGTH:
+        _write_with_library(alignment, path, ids, "fasta")
+        return
+    ids = _check_alignment(alignment, ids)
+    out = []
+    for seq_id, seq in zip(ids, alignment):
+        out.append(f">{seq_id}\n")
+        for i in range(0, len(seq), line_length):
+            out.append(seq[i : i + line_length] + "\n")
+    _write_text(path, "".join(out))
 
 
 def write_clustal(
@@ -187,6 +202,9 @@ def write_clustal(
 ) -> None:
     """
     Write aligned sequences to Clustal format.
+
+    White space ends a name in this format: the first word of each ID is
+    written, and names that are then empty or equal are changed (UserWarning).
 
     Parameters
     ----------
@@ -202,37 +220,7 @@ def write_clustal(
     >>> aligned = kalign.align(sequences)
     >>> kalign.io.write_clustal(aligned, "output.aln")
     """
-    try:
-        from Bio import AlignIO
-        from Bio.Align import MultipleSeqAlignment
-        from Bio.Seq import Seq
-        from Bio.SeqRecord import SeqRecord
-    except ImportError as e:
-        raise ImportError(
-            "Biopython required for Clustal I/O. Run: pip install kalign-python[io]"
-        ) from e
-
-    if not alignment:
-        raise ValueError("Empty alignment provided")
-
-    if ids is None:
-        ids = [f"seq{i}" for i in range(len(alignment))]
-    elif len(ids) != len(alignment):
-        raise ValueError(
-            f"Number of IDs ({len(ids)}) must match alignment length ({len(alignment)})"
-        )
-
-    # Create Biopython alignment object
-    records = [SeqRecord(Seq(seq), id=seq_id) for seq, seq_id in zip(alignment, ids)]
-    msa = MultipleSeqAlignment(records)
-
-    if hasattr(path, "write"):
-        # File-like object
-        AlignIO.write(msa, path, "clustal")
-    else:
-        # File path
-        with open(path, "w") as handle:
-            AlignIO.write(msa, handle, "clustal")
+    _write_with_library(alignment, path, ids, "clustal")
 
 
 def _conf_to_pp_char(conf: float) -> str:
@@ -256,6 +244,8 @@ def write_stockholm(
     ``#=GR <name> PP`` lines (per-residue) and ``#=GC PP_cons`` line
     (per-column) using HMMER-style PP encoding.
 
+    IDs are shortened to their first word, as for Clustal output.
+
     Parameters
     ----------
     alignment : list of str
@@ -274,74 +264,33 @@ def write_stockholm(
     >>> aligned = kalign.align(sequences)
     >>> kalign.io.write_stockholm(aligned, "output.sto")
     """
-    if not alignment:
-        raise ValueError("Empty alignment provided")
+    ids = _core.column_names(_check_alignment(alignment, ids))
 
-    if ids is None:
-        ids = [f"seq{i}" for i in range(len(alignment))]
-    elif len(ids) != len(alignment):
-        raise ValueError(
-            f"Number of IDs ({len(ids)}) must match alignment length ({len(alignment)})"
-        )
+    # Find max ID length for padding
+    max_id = max(len(i) for i in ids)
+    pp_label_len = max(max_id, len("PP_cons"))
+    out = ["# STOCKHOLM 1.0\n"]
 
-    has_confidence = residue_confidence is not None or column_confidence is not None
+    for idx, (seq_id, seq) in enumerate(zip(ids, alignment)):
+        out.append(f"{seq_id:<{max_id}}   {seq}\n")
+        # Per-residue confidence
+        if residue_confidence is not None and idx < len(residue_confidence):
+            pp = "".join(
+                "." if ch in "-." else _conf_to_pp_char(conf)
+                for ch, conf in zip(seq, residue_confidence[idx])
+            )
+            out.append(f"#=GR {seq_id:<{max_id}} PP {pp}\n")
 
-    if has_confidence:
-        # Write Stockholm manually to include PP annotations
-        def write_to_handle(handle):
-            handle.write("# STOCKHOLM 1.0\n")
-            # Find max ID length for padding
-            max_id = max(len(i) for i in ids)
-            pp_label_len = max(max_id, len("PP_cons"))
+    # Per-column confidence
+    if column_confidence is not None:
+        pp_cons = "".join(_conf_to_pp_char(c) for c in column_confidence)
+        out.append(f"#=GC {'PP_cons':<{pp_label_len}}   {pp_cons}\n")
 
-            for idx, (seq_id, seq) in enumerate(zip(ids, alignment)):
-                handle.write(f"{seq_id:<{max_id}}   {seq}\n")
-                # Per-residue confidence
-                if residue_confidence is not None and idx < len(residue_confidence):
-                    rc = residue_confidence[idx]
-                    pp = []
-                    for ch, conf in zip(seq, rc):
-                        if ch == "-" or ch == ".":
-                            pp.append(".")
-                        else:
-                            pp.append(_conf_to_pp_char(conf))
-                    pp_str = "".join(pp)
-                    handle.write(f"#=GR {seq_id:<{max_id}} PP {pp_str}\n")
+    out.append("//\n")
+    _write_text(path, "".join(out))
 
-            # Per-column confidence
-            if column_confidence is not None:
-                pp_cons = "".join(_conf_to_pp_char(c) for c in column_confidence)
-                handle.write(f"#=GC {'PP_cons':<{pp_label_len}}   {pp_cons}\n")
 
-            handle.write("//\n")
-
-        if hasattr(path, "write"):
-            write_to_handle(path)
-        else:
-            with open(path, "w") as handle:
-                write_to_handle(handle)
-    else:
-        # No confidence data: use Biopython for standard Stockholm output
-        try:
-            from Bio import AlignIO
-            from Bio.Align import MultipleSeqAlignment
-            from Bio.Seq import Seq
-            from Bio.SeqRecord import SeqRecord
-        except ImportError as e:
-            raise ImportError(
-                "Biopython required for Stockholm I/O. Run: pip install kalign-python[io]"
-            ) from e
-
-        records = [
-            SeqRecord(Seq(seq), id=seq_id) for seq, seq_id in zip(alignment, ids)
-        ]
-        msa = MultipleSeqAlignment(records)
-
-        if hasattr(path, "write"):
-            AlignIO.write(msa, path, "stockholm")
-        else:
-            with open(path, "w") as handle:
-                AlignIO.write(msa, handle, "stockholm")
+_PHYLIP_NAME_LENGTH = 10
 
 
 def write_phylip(
@@ -351,7 +300,10 @@ def write_phylip(
     interleaved: bool = False,
 ) -> None:
     """
-    Write aligned sequences to PHYLIP format.
+    Write aligned sequences to (strict) PHYLIP format.
+
+    Names have at most 10 characters in this format; longer IDs are cut.
+    ValueError if two names are then the same.
 
     Parameters
     ----------
@@ -369,36 +321,28 @@ def write_phylip(
     >>> aligned = kalign.align(sequences)
     >>> kalign.io.write_phylip(aligned, "output.phy")
     """
-    try:
-        from Bio import AlignIO
-        from Bio.Align import MultipleSeqAlignment
-        from Bio.Seq import Seq
-        from Bio.SeqRecord import SeqRecord
-    except ImportError as e:
-        raise ImportError(
-            "Biopython required for PHYLIP I/O. Run: pip install kalign-python[io]"
-        ) from e
+    names = []
+    # characters with a meaning in tree files are not allowed in names
+    clean = str.maketrans({c: None for c in "[](),"} | {":": "|", ";": "|"})
+    for seq_id in _check_alignment(alignment, ids):
+        name = seq_id.strip().translate(clean)[:_PHYLIP_NAME_LENGTH]
+        if name in names:
+            raise ValueError(
+                f"PHYLIP names have {_PHYLIP_NAME_LENGTH} characters: {name!r} "
+                f"(from {seq_id!r}) is not unique. Pass shorter ids."
+            )
+        names.append(name)
 
-    if not alignment:
-        raise ValueError("Empty alignment provided")
-
-    if ids is None:
-        ids = [f"seq{i}" for i in range(len(alignment))]
-    elif len(ids) != len(alignment):
-        raise ValueError(
-            f"Number of IDs ({len(ids)}) must match alignment length ({len(alignment)})"
-        )
-
-    # Create Biopython alignment object
-    records = [SeqRecord(Seq(seq), id=seq_id) for seq, seq_id in zip(alignment, ids)]
-    msa = MultipleSeqAlignment(records)
-
-    format_name = "phylip" if interleaved else "phylip-sequential"
-
-    if hasattr(path, "write"):
-        # File-like object
-        AlignIO.write(msa, path, format_name)
-    else:
-        # File path
-        with open(path, "w") as handle:
-            AlignIO.write(msa, handle, format_name)
+    n_col = len(alignment[0])
+    out = [f" {len(alignment)} {n_col}\n"]
+    width = 50 if interleaved else max(n_col, 1)
+    for start in range(0, n_col, width):
+        if start:
+            out.append("\n")
+        for name, seq in zip(names, alignment):
+            out.append((name if start == 0 else "").ljust(_PHYLIP_NAME_LENGTH))
+            block = seq[start : start + width]
+            if interleaved:
+                block = " ".join(block[i : i + 10] for i in range(0, len(block), 10))
+            out.append(block + "\n")
+    _write_text(path, "".join(out))

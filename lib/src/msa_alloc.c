@@ -22,6 +22,8 @@ int alloc_msa(struct msa** msa, int numseq)
         m->alnlen = 0;
         m->defer_finalise = 0;
         m->quiet = 0;
+        m->n_gap_chars = 0;
+        for(int c = 0; c < 128; c++) m->removed[c] = 0;
         m->seq_distances = NULL;
         m->col_confidence = NULL;
         m->seq_weights = NULL;

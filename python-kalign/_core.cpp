@@ -4,6 +4,7 @@
 #include <kalign/kalign.h>
 #include <kalign/kalign_config.h>
 #include <vector>
+#include <sstream>
 #include <string>
 #include <memory>
 #include <stdexcept>
@@ -17,9 +18,34 @@ extern "C" {
     #include "msa_cmp.h"
     #include "aln_add.h"
     #include "dssim.h"
+    // lib/src/msa_io.c, lib/src/tldevel.c
+    int kalign_column_names(char** in, int n, char*** out);
+    void tl_warnings_collect(int on);
+    const char* tl_warnings_collected(void);
 }
 
 namespace py = pybind11;
+
+// Collects the C library's warnings of this thread while it is alive (they are
+// then not printed). raise() issues each as a Python UserWarning; call it last,
+// when nothing is left to free: with warnings set to errors it throws.
+class LibraryWarnings {
+public:
+    LibraryWarnings() { tl_warnings_collect(1); }
+    ~LibraryWarnings() { tl_warnings_collect(0); }
+    LibraryWarnings(const LibraryWarnings&) = delete;
+    LibraryWarnings& operator=(const LibraryWarnings&) = delete;
+    void raise() {
+        std::istringstream text(tl_warnings_collected());
+        tl_warnings_collect(1);
+        std::string line;
+        while (std::getline(text, line)) {
+            if (PyErr_WarnEx(PyExc_UserWarning, line.c_str(), 2) != 0) {
+                throw py::error_already_set();
+            }
+        }
+    }
+};
 
 // Helper function to convert C strings to Python strings and free memory
 std::vector<std::string> c_strings_to_python(char** c_strings, int count, int length) {
@@ -116,6 +142,7 @@ static std::string with_reason(const std::string& what, const char* fallback = "
 
 // Compare two MSA files (reference vs test), returning SP score
 float compare_msa_files(const std::string& reference_file, const std::string& test_file) {
+    LibraryWarnings library_warnings;
     struct msa* ref = nullptr;
     struct msa* test = nullptr;
     float score = 0.0f;
@@ -141,6 +168,7 @@ float compare_msa_files(const std::string& reference_file, const std::string& te
         throw std::runtime_error("MSA comparison failed");
     }
 
+    library_warnings.raise();
     return score;
 }
 
@@ -148,6 +176,7 @@ float compare_msa_files(const std::string& reference_file, const std::string& te
 py::dict compare_detailed_files(const std::string& reference_file,
                                 const std::string& test_file,
                                 float max_gap_frac = 0.2f) {
+    LibraryWarnings library_warnings;
     struct msa* ref = nullptr;
     struct msa* test = nullptr;
     struct poar_score score;
@@ -173,6 +202,7 @@ py::dict compare_detailed_files(const std::string& reference_file,
         throw std::runtime_error("Detailed MSA comparison failed");
     }
 
+    library_warnings.raise();
     py::dict d;
     d["recall"] = score.recall;
     d["precision"] = score.precision;
@@ -188,6 +218,7 @@ py::dict compare_detailed_files(const std::string& reference_file,
 py::dict compare_detailed_with_mask_files(const std::string& reference_file,
                                           const std::string& test_file,
                                           py::list column_mask) {
+    LibraryWarnings library_warnings;
     struct msa* ref = nullptr;
     struct msa* test = nullptr;
     struct poar_score score;
@@ -220,6 +251,7 @@ py::dict compare_detailed_with_mask_files(const std::string& reference_file,
         throw std::runtime_error("Detailed MSA comparison with mask failed");
     }
 
+    library_warnings.raise();
     py::dict d;
     d["recall"] = score.recall;
     d["precision"] = score.precision;
@@ -518,9 +550,9 @@ py::object align_mode(
     float terminal_gap_extend = -1.0f,
     int n_threads = 1,
     int fill_in = -1,
-    float fill_anchor_frac = -1.0f,
-    int fill_support = 0
+    float fill_anchor_frac = -1.0f
 ) {
+    LibraryWarnings library_warnings;
     if (sequences.empty()) {
         throw std::invalid_argument("Empty sequence list provided");
     }
@@ -540,7 +572,7 @@ py::object align_mode(
     int result = kalign_arr_to_msa(seq_ptrs.data(), seq_lengths.data(),
                                     static_cast<int>(sequences.size()), &msa_data);
     if (result != 0 || !msa_data) {
-        throw std::runtime_error(with_reason("Failed to create MSA from input sequences"));
+        throw std::invalid_argument(with_reason("Invalid input"));
     }
     msa_data->quiet = 1;
 
@@ -583,7 +615,6 @@ py::object align_mode(
     /* Fill-in overrides (negative = keep preset) */
     if (fill_in >= 0) ens.fill_in = fill_in;
     if (fill_anchor_frac >= 0.0f) ens.fill_anchor_frac = fill_anchor_frac;
-    if (fill_support >= 1) ens.fill_support = fill_support;
 
     kalign_clear_error();
     result = kalign_align_full(msa_data, runs, n_runs,
@@ -606,6 +637,7 @@ py::object align_mode(
 
     auto seqs = c_strings_to_python(aligned_seqs, static_cast<int>(sequences.size()), alignment_length);
 
+    library_warnings.raise();
     if (n_runs > 1 && !confidence.is_none()) {
         return py::make_tuple(seqs, confidence);
     }
@@ -622,9 +654,9 @@ py::object align_from_file_mode(
     float terminal_gap_extend = -1.0f,
     int n_threads = 1,
     int fill_in = -1,
-    float fill_anchor_frac = -1.0f,
-    int fill_support = 0
+    float fill_anchor_frac = -1.0f
 ) {
+    LibraryWarnings library_warnings;
     struct msa* msa_data = nullptr;
     kalign_clear_error();
     int result = kalign_read_input(const_cast<char*>(input_file.c_str()), &msa_data, 1);
@@ -668,7 +700,6 @@ py::object align_from_file_mode(
     /* Fill-in overrides (negative = keep preset) */
     if (fill_in >= 0) ens.fill_in = fill_in;
     if (fill_anchor_frac >= 0.0f) ens.fill_anchor_frac = fill_anchor_frac;
-    if (fill_support >= 1) ens.fill_support = fill_support;
 
     kalign_clear_error();
     result = kalign_align_full(msa_data, runs, n_runs,
@@ -695,6 +726,7 @@ py::object align_from_file_mode(
 
     kalign_free_msa(msa_data);
 
+    library_warnings.raise();
     if (!confidence.is_none()) {
         return py::make_tuple(names, aligned_sequences, confidence);
     }
@@ -714,9 +746,13 @@ void align_file_to_file_mode(
     float gap_extend = -1.0f,
     float terminal_gap_extend = -1.0f,
     int fill_in = -1,
-    float fill_anchor_frac = -1.0f,
-    int fill_support = 0
+    float fill_anchor_frac = -1.0f
 ) {
+    LibraryWarnings library_warnings;
+    if (kalign_check_format(format.c_str()) != 0) {
+        kalign_clear_error();
+        throw std::invalid_argument("Invalid format: " + format + ". Must be one of: fasta, fa, afa, msf, clu, clustal, aln");
+    }
     struct msa* msa_data = nullptr;
     kalign_clear_error();
     int result = kalign_read_input(const_cast<char*>(input_file.c_str()), &msa_data, 1);
@@ -762,7 +798,6 @@ void align_file_to_file_mode(
     /* Fill-in overrides (negative = keep preset) */
     if (fill_in >= 0) ens.fill_in = fill_in;
     if (fill_anchor_frac >= 0.0f) ens.fill_anchor_frac = fill_anchor_frac;
-    if (fill_support >= 1) ens.fill_support = fill_support;
 
     kalign_clear_error();
     result = kalign_align_full(msa_data, runs, n_runs,
@@ -780,6 +815,7 @@ void align_file_to_file_mode(
     if (result != 0) {
         throw std::runtime_error(with_reason("Failed to write output file: " + output_file));
     }
+    library_warnings.raise();
 }
 
 PYBIND11_MODULE(_core, m) {
@@ -1038,7 +1074,6 @@ PYBIND11_MODULE(_core, m) {
           py::arg("n_threads") = 1,
           py::arg("fill_in") = -1,
           py::arg("fill_anchor_frac") = -1.0f,
-          py::arg("fill_support") = 0,
           "Align sequences using a named mode preset (fast/default/recall/accurate).");
     m.def("align_mode", &align_mode,
           py::arg("sequences"),
@@ -1050,7 +1085,6 @@ PYBIND11_MODULE(_core, m) {
           py::arg("n_threads") = 1,
           py::arg("fill_in") = -1,
           py::arg("fill_anchor_frac") = -1.0f,
-          py::arg("fill_support") = 0,
           "Alias for align(). Align sequences using a named mode preset.");
 
     // File alignment returning (names, sequences) using a named mode preset
@@ -1064,7 +1098,6 @@ PYBIND11_MODULE(_core, m) {
           py::arg("n_threads") = 1,
           py::arg("fill_in") = -1,
           py::arg("fill_anchor_frac") = -1.0f,
-          py::arg("fill_support") = 0,
           "Align from file using a named mode preset. Returns (names, sequences) tuple.");
     m.def("align_from_file_mode", &align_from_file_mode,
           py::arg("input_file"),
@@ -1076,7 +1109,6 @@ PYBIND11_MODULE(_core, m) {
           py::arg("n_threads") = 1,
           py::arg("fill_in") = -1,
           py::arg("fill_anchor_frac") = -1.0f,
-          py::arg("fill_support") = 0,
           "Alias for align_from_file(). Align from file using a named mode preset.");
 
     // File-to-file alignment using a named mode preset
@@ -1092,7 +1124,6 @@ PYBIND11_MODULE(_core, m) {
           py::arg("terminal_gap_extend") = -1.0f,
           py::arg("fill_in") = -1,
           py::arg("fill_anchor_frac") = -1.0f,
-          py::arg("fill_support") = 0,
           "Align file to file using a named mode preset (fast/default/recall/accurate).");
     m.def("align_file_to_file_mode", &align_file_to_file_mode,
           py::arg("input_file"),
@@ -1106,7 +1137,6 @@ PYBIND11_MODULE(_core, m) {
           py::arg("terminal_gap_extend") = -1.0f,
           py::arg("fill_in") = -1,
           py::arg("fill_anchor_frac") = -1.0f,
-          py::arg("fill_support") = 0,
           "Alias for align_file_to_file(). Align file to file using a named mode preset.");
 
     m.def("add_to_alignment_file", [](
@@ -1117,6 +1147,11 @@ PYBIND11_MODULE(_core, m) {
             int n_threads,
             const std::string& seq_type
     ) {
+        LibraryWarnings library_warnings;
+        if (kalign_check_format(format.c_str()) != 0) {
+            kalign_clear_error();
+            throw std::invalid_argument("Invalid format: " + format + ". Must be one of: fasta, fa, afa, msf, clu, clustal, aln");
+        }
         struct msa* existing = nullptr;
         struct msa* new_seqs = nullptr;
 
@@ -1162,6 +1197,7 @@ PYBIND11_MODULE(_core, m) {
         if (result != 0) {
             throw std::runtime_error(with_reason("Failed to write output alignment"));
         }
+        library_warnings.raise();
     },
     py::arg("existing_file"),
     py::arg("new_seqs_file"),
@@ -1169,7 +1205,80 @@ PYBIND11_MODULE(_core, m) {
     py::arg("format") = "fasta",
     py::arg("n_threads") = 1,
     py::arg("seq_type") = "auto",
-    "Add new sequences to an existing alignment without re-aligning existing sequences.");
+    "Add new sequences to an existing alignment, opening new columns where needed.");
+
+    m.def("read_sequences", [](const std::string& input_file) {
+        LibraryWarnings library_warnings;
+        struct msa* msa_data = nullptr;
+        kalign_clear_error();
+        int result = kalign_read_sequences(const_cast<char*>(input_file.c_str()), &msa_data, 1);
+        if (result != 0 || !msa_data) {
+            throw std::invalid_argument(with_reason("Failed to read input file: " + input_file, result == 0 ? "no sequences found" : ""));
+        }
+        std::vector<std::string> names;
+        std::vector<std::string> sequences;
+        for (int i = 0; i < msa_data->numseq; i++) {
+            const struct msa_seq* s = msa_data->sequences[i];
+            std::string row;
+            for (int j = 0; j <= s->len; j++) {
+                row.append(s->gaps[j], '-');
+                if (j < s->len) row.push_back(s->seq[j]);
+            }
+            names.emplace_back(s->name);
+            sequences.push_back(std::move(row));
+        }
+        kalign_free_msa(msa_data);
+        library_warnings.raise();
+        return py::make_tuple(names, sequences);
+    },
+    py::arg("input_file"),
+    "Read a FASTA, MSF or Clustal file. Returns (names, sequences); gaps are '-'.");
+
+    m.def("write_aligned", [](std::vector<std::string> aligned,
+                               std::vector<std::string> names,
+                               const std::string& output_file,
+                               const std::string& format) {
+        LibraryWarnings library_warnings;
+        if (aligned.size() != names.size()) {
+            throw std::invalid_argument("Number of names and rows differ");
+        }
+        std::vector<char*> rows, ids;
+        for (size_t i = 0; i < aligned.size(); i++) {
+            if (aligned[i].find('\0') != std::string::npos || names[i].find('\0') != std::string::npos) {
+                throw std::invalid_argument("Row " + std::to_string(i + 1) + " or its name contains a NUL character");
+            }
+            rows.push_back(&aligned[i][0]);
+            ids.push_back(&names[i][0]);
+        }
+        kalign_clear_error();
+        if (kalign_write_aligned(rows.data(), ids.data(), static_cast<int>(rows.size()),
+                                 output_file.c_str(), format.c_str()) != 0) {
+            throw std::invalid_argument(with_reason("Failed to write alignment"));
+        }
+        library_warnings.raise();
+    },
+    py::arg("aligned"), py::arg("names"), py::arg("output_file"), py::arg("format") = "fasta",
+    "Write rows that are already aligned as FASTA, MSF or Clustal.");
+
+    m.def("column_names", [](std::vector<std::string> names) {
+        LibraryWarnings library_warnings;
+        std::vector<char*> in;
+        for (auto& n : names) in.push_back(&n[0]);
+        char** out = nullptr;
+        if (in.empty() || kalign_column_names(in.data(), static_cast<int>(in.size()), &out) != 0) {
+            throw std::runtime_error("Could not make names");
+        }
+        std::vector<std::string> result;
+        for (size_t i = 0; i < in.size(); i++) {
+            result.emplace_back(out[i]);
+            free(out[i]);
+        }
+        free(out);
+        library_warnings.raise();
+        return result;
+    },
+    py::arg("names"),
+    "The names Clustal and MSF output gives these sequences: first word, unique.");
 
     // The matrix, REFINE_* and FILL_* constants, and the sequence type constants
     // other than AUTO, PROTEIN, DNA and RNA, belong to the development interface

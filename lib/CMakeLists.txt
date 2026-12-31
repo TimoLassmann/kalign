@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.18)
 
 if(NOT KALIGN_PACKAGE_NAME)
-  set(KALIGN_PACKAGE_NAME ${CMAKE_PROJECT_NAME})
+  set(KALIGN_PACKAGE_NAME ${PROJECT_NAME})
 endif()
 
 if(NOT KALIGN_PACKAGE_VERSION)
@@ -111,7 +111,8 @@ generate_export_header(${PROJECT_NAME}
   )
 
 set(public_header_files
-  ${CMAKE_SOURCE_DIR}/lib/include/kalign/kalign.h
+  ${CMAKE_CURRENT_SOURCE_DIR}/include/kalign/kalign.h
+  ${CMAKE_CURRENT_SOURCE_DIR}/include/kalign/kalign_config.h
   ${CMAKE_CURRENT_BINARY_DIR}/${PROJECT_NAME}/${PROJECT_NAME}_export.h
   #${CMAKE_CURRENT_SOURCE_DIR}/${PROJECT_NAME}/${PROJECT_NAME}_export.h
   )
@@ -257,6 +258,11 @@ install(
     Development
 )
 
+
+# unit tests of single source files: only when Kalign is the top-level project
+if(NOT KALIGN_IS_TOP_LEVEL)
+  return()
+endif()
 
 add_executable(bpm_utest
   src/tldevel.c

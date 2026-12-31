@@ -6,6 +6,9 @@ on:
     paths:
       - 'python-kalign/**'
       - 'lib/**'
+      - 'tests/python/**'
+      - 'tests/data/**'
+      - 'README-python.md'
       - 'CMakeLists.txt'
       - 'pyproject.toml'
       - '.github/workflows/python.yml'
@@ -14,6 +17,9 @@ on:
     paths:
       - 'python-kalign/**'
       - 'lib/**'
+      - 'tests/python/**'
+      - 'tests/data/**'
+      - 'README-python.md'
       - 'CMakeLists.txt'
       - 'pyproject.toml'
       - '.github/workflows/python.yml'

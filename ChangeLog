@@ -1,3 +1,55 @@
+2026-12-31  Timo Lassmann  <timolassmann@icloud.com>
+
+	* version 4.0.2 - Adding sequences never drops residues; one rule for
+	  input characters in the command line, the C library and Python.
+	- --add / kalign_add_sequences / add_to_alignment: rewritten as a
+	  progressive alignment of each new sequence to the profile of the
+	  alignment. Residues that fit no column open a new one (a gap in the
+	  other rows); before, they were deleted without a message. The
+	  profile is now the one the progressive aligner uses; before, gap
+	  costs grew with the number of existing sequences while match scores
+	  did not, so large alignments took almost no gaps and new sequences
+	  were misplaced.
+	- Sequence characters: letters are residues, white space is ignored,
+	  "-", ".", "_" and "~" are gaps. Digits, "*" and other punctuation are
+	  removed with one warning that lists them (digits were removed
+	  silently; Python lists rejected digits and kept other characters). A
+	  control character is an error (it cut the line without a message).
+	- A sequence without residues is an error everywhere; the command line
+	  used to drop it and align the rest.
+	- MSF and Clustal output: names are the first word of the header, never
+	  empty and never the same twice, with a warning when a name had to be
+	  changed. Before, whole headers were written and their words came back
+	  as residues when the file was read; such files from Kalign 4.0.1 and
+	  earlier are now read correctly.
+	- MSF output: the header length and the checksums are those of the
+	  alignment, not of the first ungapped sequence.
+	- Reading: residue counts at the end of Clustal rows, tabs, leading
+	  blank lines and files with CR line ends; a FASTA header that contains
+	  "CLUSTAL W" or "MSF:" no longer changes the format; "//" inside an MSF
+	  name no longer ends the header.
+	- Comparing alignments matches names on the first word when the whole
+	  names differ, so that a FASTA file can be compared with the same
+	  alignment in MSF or Clustal.
+	- Options removed: --guide-dist (no effect on protein; on DNA only
+	  above 1,886 sequences) and --fill-support / fill_support (only its
+	  default value had an effect). --vsm-kappa and --vsm-dzero without
+	  --vsm-mode 1, and --fill-anchor-frac without --fill-in 1 or 2, are
+	  errors.
+	- Python: files are read and FASTA, MSF and Clustal written by the C
+	  library; no format needs Biopython any more (Stockholm and PHYLIP are
+	  written by the package). write_alignment and kalign-py write MSF.
+	  read_sequences no longer reads GenBank, EMBL and Swiss-Prot files.
+	  Warnings of the C library are issued as UserWarning. Clustal and
+	  FASTA files from write_alignment now have the layout of the command
+	  line (60 columns).
+	- C library: new kalign_write_aligned and kalign_check_format; fixed
+	  find_package(kalign) and add_subdirectory for other projects.
+	- Alignments of clean input are unchanged (golden SHA-256 tests).
+	- Tests: output_test and tests/python/test_output.py check residues,
+	  names and formats from one shared table; the fuzz targets check that
+	  no residue is lost; a consumer project is built against the library.
+
 2026-12-17  Timo Lassmann  <timolassmann@icloud.com>
 
 	* version 4.0.1 - Malformed input gives an error message instead of a

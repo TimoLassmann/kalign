@@ -10,8 +10,6 @@
 #include "msa_op.h"
 #include "sl_tree.h"
 
-static int aln_unknown_warning_message_gaps_but_len_diff(struct msa *msa);
-static int aln_unknown_warning_message_same_len_no_gaps(void);
 
 int msa_cpy(struct msa** dest, struct msa* src)
 {
@@ -38,6 +36,7 @@ int msa_cpy(struct msa** dest, struct msa* src)
                 d->letter_freq[i] += src->letter_freq[i];
         }
 
+        d->n_gap_chars = src->n_gap_chars;
         d->numseq = 0;
         for(i = 0; i < src->numseq;i++){
 
@@ -111,6 +110,7 @@ int merge_msa(struct msa** dest, struct msa* src)
                 d->letter_freq[i] += src->letter_freq[i];
         }
 
+        d->n_gap_chars += src->n_gap_chars;
         for(i = 0; i < src->numseq;i++){
                 /* the readers grow the array only for the next sequence: a
                    file of exactly 512 (1024, ...) sequences leaves it full */
@@ -222,6 +222,63 @@ ERROR:
         return FAIL;
 }
 
+/* The one rule for sequence characters, used by every reader and for sequences
+   passed in memory:
+     letters        residues (msa_report_foreign_chars() warns about letters
+                    outside the alphabet)
+     white space    ignored
+     - . _ ~        gaps
+     other printable characters (digits, '*', other punctuation) are removed;
+                    msa_report_removed() warns once with the counts. Removed
+                    punctuation leaves a gap, which keeps the columns of input
+                    that is already aligned; a digit is not part of a row.
+     anything else  (control characters, non-ASCII bytes) is an error
+   Returns 1 if c was accepted, 0 for an error (the caller reports the place).
+   The caller guarantees room for one more residue. */
+int msa_add_char(struct msa* msa, struct msa_seq* seq, unsigned char c)
+{
+        if(c >= 128){
+                return 0;
+        }
+        if(isalpha(c)){
+                msa->letter_freq[c]++;
+                seq->seq[seq->len++] = (char)c;
+        }else if(isspace(c)){
+                return 1;
+        }else if(c == '-' || c == '.' || c == '_' || c == '~'){
+                msa->n_gap_chars++;
+                seq->gaps[seq->len]++;
+        }else if(ispunct(c)){
+                msa->removed[c]++;
+                seq->gaps[seq->len]++;
+        }else if(isdigit(c)){
+                msa->removed[c]++;
+        }else{
+                return 0;
+        }
+        return 1;
+}
+
+/* One warning for all characters msa_add_char() removed. Printed regardless of
+   quiet: input is being changed. */
+void msa_report_removed(struct msa* msa)
+{
+        char list[128 * 28];
+        long total = 0;
+        int p = 0;
+        for(int i = 0; i < 128; i++){
+                if(msa->removed[i]){
+                        total += msa->removed[i];
+                        p += snprintf(list + p, sizeof(list) - p, "%s'%c' x%ld", p ? ", " : "", i, msa->removed[i]);
+                }
+        }
+        if(total){
+                WARNING_MSG("Removed %ld character%s that %s neither %s nor %s: %s.",
+                            total, total == 1 ? "" : "s", total == 1 ? "is" : "are",
+                            total == 1 ? "a residue" : "residues", total == 1 ? "a gap" : "gaps", list);
+        }
+}
+
 int detect_aligned(struct msa* msa)
 {
         int min_len;
@@ -231,6 +288,8 @@ int detect_aligned(struct msa* msa)
         int j;
         int n;
         int gaps = 0;
+        int min_res = INT32_MAX;
+        int max_res = 0;
         /* assume that sequences are not aligned */
         msa->aligned = 0;
 
@@ -250,6 +309,8 @@ int detect_aligned(struct msa* msa)
                 }
                 gaps += l;
 
+                min_res = MACRO_MIN(min_res, msa->sequences[i]->len);
+                max_res = MACRO_MAX(max_res, msa->sequences[i]->len);
                 l += msa->sequences[i]->len;
                 min_len = MACRO_MIN(min_len, l);
                 max_len = MACRO_MAX(max_len, l);
@@ -257,22 +318,30 @@ int detect_aligned(struct msa* msa)
         }
         /* LOG_MSG("%d %d", max_len, min_len); */
         /* exit(0); */
-        if(gaps){
-                if(min_len == max_len){ /* sequences have gaps and total length is identical - clearly aligned  */
-                        msa->aligned = ALN_STATUS_ALIGNED;
-                }else{          /* odd there are gaps but total length differs - unknown status  */
-                        if(!msa->quiet){
-                                aln_unknown_warning_message_gaps_but_len_diff(msa);
-                        }
-                        msa->aligned = ALN_STATUS_UNKNOWN;
+        if(gaps && min_len == max_len){
+                /* rows with gaps and of equal length: aligned */
+                msa->aligned = ALN_STATUS_ALIGNED;
+        }else if(msa->n_gap_chars){
+                /* gap characters, but rows of different length */
+                if(!msa->quiet){
+                        WARNING_MSG("The input has gap characters but its rows differ in length: the gaps are removed.");
                 }
+                msa->aligned = ALN_STATUS_UNKNOWN;
         }else{
-                if(min_len == max_len){ /* no gaps and sequences have same length. Can' tell if they are aligned  */
-                        if(!msa->quiet){
-                                aln_unknown_warning_message_same_len_no_gaps();
+                /* No gap characters. gaps[] can only hold the places of removed
+                   characters (e.g. a '*' at the end of some sequences), which
+                   mean nothing in sequences that are not aligned. */
+                for(i = 0; gaps && i < n; i++){
+                        for(j = 0; j <= msa->sequences[i]->len; j++){
+                                msa->sequences[i]->gaps[j] = 0;
+                        }
+                }
+                if(min_res == max_res){
+                        if(!msa->quiet && n > 1){
+                                WARNING_MSG("All input sequences have the same length and no gaps: they may already be aligned.");
                         }
                         msa->aligned = ALN_STATUS_UNKNOWN;
-                }else{          /* No gaps and sequences have different lengths - unaligned */
+                }else{
                         msa->aligned = ALN_STATUS_UNALIGNED;
                 }
         }
@@ -537,6 +606,8 @@ int kalign_arr_to_msa(char** input_sequences, int* len, int numseq,struct msa** 
         msa->pool = NULL;
         msa->consistency_table = NULL;
         msa->poar_consistency = NULL;
+        msa->n_gap_chars = 0;
+        memset(msa->removed, 0, sizeof(msa->removed));
         msa->quiet = 1;
         RUN(sl_opts_resolve(&msa->tree, NULL));
         MMALLOC(msa->sequences, sizeof(struct msa_seq*) * msa->alloc_numseq);
@@ -550,7 +621,6 @@ int kalign_arr_to_msa(char** input_sequences, int* len, int numseq,struct msa** 
 
         for(int i = 0; i < msa->alloc_numseq;i++){
                 struct msa_seq* seq = NULL;
-                int n_res = 0;
 
                 MMALLOC(seq, sizeof(struct msa_seq));
                 seq->name = NULL;
@@ -559,7 +629,7 @@ int kalign_arr_to_msa(char** input_sequences, int* len, int numseq,struct msa** 
                 seq->gaps = NULL;
                 seq->confidence = NULL;
                 seq->rank = 0;
-                seq->len = len[i];
+                seq->len = 0;
                 seq->alloc_len = len[i]+1;
 
                 MMALLOC(seq->name, sizeof(char)* MSA_NAME_LEN);
@@ -576,29 +646,17 @@ int kalign_arr_to_msa(char** input_sequences, int* len, int numseq,struct msa** 
                 msa->sequences[i] = seq;        /* fully allocated: freed with msa on error */
                 for(int j = 0; j < len[i];j++){
                         const unsigned char c = (unsigned char)input_sequences[i][j];
-                        if(c >= 128){
-                                /* letter_freq has 128 entries; FASTA input keeps letters only */
-                                ERROR_MSG("Sequence %d contains a non-ASCII character (byte 0x%02x at position %d).",
-                                          i + 1, c, j + 1);
+                        if(!msa_add_char(msa, seq, c)){
+                                ERROR_MSG("Sequence %d contains a %s (byte 0x%02x at position %d).",
+                                          i + 1, c >= 128 ? "non-ASCII character" : "control character", c, j + 1);
                         }
-                        if(iscntrl(c) && c != '\t' && c != '\n' && c != '\r'){
-                                /* e.g. NUL: later steps read sequences as C strings */
-                                ERROR_MSG("Sequence %d contains a control character (byte 0x%02x at position %d).",
-                                          i + 1, c, j + 1);
-                        }
-                        msa->letter_freq[c]++;
-                        seq->seq[j] = input_sequences[i][j];
-                        n_res += isalpha(c) ? 1 : 0;
                 }
-                seq->seq[len[i]] = 0;
-                /* every input row must come back as an output row: a sequence
-                   without residues cannot be aligned (the file readers drop it) */
-                if(n_res == 0){
-                        ERROR_MSG("Sequence %d contains no residues (empty, or only gaps or other non-letters).", i + 1);
+                seq->seq[seq->len] = 0;
+                if(seq->len == 0){
+                        ERROR_MSG("Sequence %d contains no residues.", i + 1);
                 }
-                msa->sequences[i] = seq;
-                /* LOG_MSG("%s",msa->sequences[i]->seq); */
         }
+        msa_report_removed(msa);
         RUN(detect_alphabet(msa));
         RUN(detect_aligned(msa));
         RUN(set_sip_nsip(msa));
@@ -608,41 +666,6 @@ int kalign_arr_to_msa(char** input_sequences, int* len, int numseq,struct msa** 
 ERROR:
         kalign_free_msa(msa);
         return FAIL;
-}
-
-static int aln_unknown_warning_message_gaps_but_len_diff(struct msa* msa)
-{
-        int i;
-        WARNING_MSG("--------------------------------------------");
-        WARNING_MSG("The input sequences contain gap characters: ");
-
-        for(i = 0; i < 128;i++){
-                if(msa->letter_freq[i] && ispunct(i)){
-                         WARNING_MSG("\"%c\" : %4d found                            ", (char)i,msa->letter_freq[i] );
-                }
-        }
-
-        WARNING_MSG("BUT the presumably aligned sequences do not ");
-        WARNING_MSG("have the same length.                       ");
-        WARNING_MSG("                                            ");
-        WARNING_MSG("Kalign will remove the gap characters and   ");
-        WARNING_MSG("align the sequences.                        ");
-        WARNING_MSG("--------------------------------------------");
-        return OK;
-}
-
-static int aln_unknown_warning_message_same_len_no_gaps(void)
-{
-        /* int i; */
-        WARNING_MSG("--------------------------------------------");
-        WARNING_MSG("All input sequences have the same length.   ");
-        WARNING_MSG("BUT there are no gap characters.            ");
-        WARNING_MSG("                                            ");
-        WARNING_MSG("Unable to determine whether the sequences   ");
-        WARNING_MSG("are already aligned.                        ");
-        WARNING_MSG("Kalign will align the sequences.            ");
-        WARNING_MSG("--------------------------------------------");
-        return OK;
 }
 
 int finalise_alignment(struct msa* msa)

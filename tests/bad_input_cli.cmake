@@ -1,5 +1,5 @@
-# Malformed input must end with a clear error and exit status 1, never a crash;
-# an empty sequence among others is dropped (as in Kalign 3.6) and the rest aligned.
+# Malformed input must end with a clear error and exit status 1, never a crash.
+# A sequence without residues is an error too.
 # Arguments: KALIGN (executable), WORKDIR, MODE
 file(MAKE_DIRECTORY "${WORKDIR}")
 set(d "${WORKDIR}")
@@ -34,7 +34,7 @@ set(cases
   "no header|no_header.fa|1|not FASTA, MSF or Clustal format|"
   "missing file|missing.fa|1|does not exist|"
   "unwritable output|ok.fa|1|Could not open output file|${d}/no/such/dir/out.fa"
-  "empty sequence|empty_seq.fa|0|Removing 1 sequence with a length of 0|"
+  "empty sequence|empty_seq.fa|1|contains no residues|"
   "leading comment lines|semi_lead.fa|0|Read 2 sequences|"
   "bare comment first line|semi_bare.fa|0|Read 2 sequences|"
   "comment lines inside records|semi_inside.fa|0|Read 2 sequences|"
@@ -99,7 +99,7 @@ file(WRITE "${d}/add_ok.fa" ">c\nACGTACG\n")
 # name | existing | add | expected rc | expected message
 set(add_cases
   "add empty|existing.fa|empty.fa|1|No sequences to add were found"
-  "add header only|existing.fa|add_header_only.fa|1|has no residues"
+  "add header only|existing.fa|add_header_only.fa|1|contains no residues"
   "add to gapless alignment|existing_gapless.fa|add_ok.fa|0|Read 2 sequences"
   "add to ragged rows|existing_ragged.fa|add_ok.fa|1|not aligned")
 foreach(c IN LISTS add_cases)

@@ -7,13 +7,21 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(BUILD_SHARED_LIBS "Build the shared library" ON)
 
+# ON when Kalign itself is being built, OFF under another project's
+# add_subdirectory(): tests, benchmark and packaging belong to the former only.
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+  set(KALIGN_IS_TOP_LEVEL ON)
+else()
+  set(KALIGN_IS_TOP_LEVEL OFF)
+endif()
+
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 include(GenerateExportHeader)
 
 set(KALIGN_LIBRARY_VERSION_MAJOR 4)
 set(KALIGN_LIBRARY_VERSION_MINOR 0)
-set(KALIGN_LIBRARY_VERSION_PATCH 1)
+set(KALIGN_LIBRARY_VERSION_PATCH 2)
 set(KALIGN_LIBRARY_VERSION_STRING ${KALIGN_LIBRARY_VERSION_MAJOR}.${KALIGN_LIBRARY_VERSION_MINOR}.${KALIGN_LIBRARY_VERSION_PATCH})
 
 # Shared-library ABI version, independent of the project version. Bump it
@@ -52,7 +60,9 @@ endif()
 
 include(GNUInstallDirs)
 
-include(CTest)
+if(KALIGN_IS_TOP_LEVEL)
+  include(CTest)
+endif()
 
 # ENABLE_AVX2: include the AVX2 kernels in x86-64 builds. They are chosen at
 # run time (kalign_simd_on in lib/src/kalign_simd.h); the program itself is
@@ -101,7 +111,9 @@ endif()
 
 add_subdirectory(lib)
 add_subdirectory(src)
-add_subdirectory(tests)
+if(KALIGN_IS_TOP_LEVEL)
+  add_subdirectory(tests)
+endif()
 
 # DP performance harness (research only, off by default): builds an
 # instrumented library variant plus profiling/benchmark tools in perf/dp.
@@ -174,7 +186,7 @@ endif()
 #   make benchmark BENCH_MAX_CASES=5  # quick smoke test with 5 cases
 #
 find_package(Python3 COMPONENTS Interpreter QUIET)
-if(Python3_FOUND)
+if(Python3_FOUND AND KALIGN_IS_TOP_LEVEL)
     set(BENCH_MAX_CASES "0" CACHE STRING "Max benchmark cases (0 = all)")
     add_custom_target(benchmark
         COMMAND ${CMAKE_COMMAND} -E echo "Running kalign benchmarks..."
@@ -183,10 +195,10 @@ if(Python3_FOUND)
             --method python_api cli
             --binary $<TARGET_FILE:kalign-bin>
             --max-cases ${BENCH_MAX_CASES}
-            --output ${CMAKE_SOURCE_DIR}/benchmarks/results/latest.json
+            --output ${PROJECT_SOURCE_DIR}/benchmarks/results/latest.json
             -v
         DEPENDS kalign-bin
-        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+        WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}
         COMMENT "Benchmarking kalign (C binary vs Python API)"
         VERBATIM
     )
@@ -221,4 +233,6 @@ set(CPACK_SOURCE_IGNORE_FILES
   /.dir-locals.el
   /\\\\.DS_Store
   )
-include (CPack)
+if(KALIGN_IS_TOP_LEVEL)
+  include (CPack)
+endif()

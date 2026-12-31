@@ -67,6 +67,8 @@ struct msa{
         uint8_t L;
         uint8_t biotype;
         int quiet;
+        long n_gap_chars;       /* number of - . _ ~ in the input */
+        long removed[128];      /* characters removed from the input, by code (msa_add_char) */
         void* consistency_table;    /* struct consistency_table*, NULL when disabled */
         void* poar_consistency;     /* struct poar_consistency_ctx*, NULL when disabled */
         struct tree_opts tree;

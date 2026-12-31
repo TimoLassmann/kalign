@@ -31,8 +31,6 @@
 #define OPT_VSM_DZERO 37
 #define OPT_FILL_IN 38
 #define OPT_FILL_ANCHOR_FRAC 39
-#define OPT_FILL_SUPPORT 40
-#define OPT_GUIDE_DIST 41
 
 static int set_aln_type(char* in, int* type);
 static int apply_seq_type(struct msa* msa, struct parameters* param, const char* what);
@@ -59,7 +57,7 @@ int print_kalign_help(char * argv[])
         fprintf(stdout,"\nGeneral options (both modes):\n\n");
         fprintf(stdout,"%*s%-*s: %s %s\n",3,"",MESSAGE_MARGIN-3,"-i/--input FILE","Input file (or - for stdin)." ,"[]");
         fprintf(stdout,"%*s%-*s: %s %s\n",3,"",MESSAGE_MARGIN-3,"-o/--output FILE","Output file." ,"[stdout]");
-        fprintf(stdout,"%*s%-*s: %s %s\n",3,"",MESSAGE_MARGIN-3,"-f/--format","Output format: fasta (fa, afa), msf or clu (clustal)." ,"[fasta]"  );
+        fprintf(stdout,"%*s%-*s: %s %s\n",3,"",MESSAGE_MARGIN-3,"-f/--format","Output format: fasta (fa, afa), msf or clu (clustal, aln)." ,"[fasta]"  );
         fprintf(stdout,"%*s%-*s: %s %s\n",3,"",MESSAGE_MARGIN-3,"--type","Sequence type: protein, dna or rna (overrides detection)." ,"[auto]"  );
         fprintf(stdout,"%*s%-*s: %s %s\n",3,"",MESSAGE_MARGIN-3,"-n/--nthreads","Number of threads (at least 1; capped at the number of cores)." ,"[cores-1, max 16]");
         fprintf(stdout,"%*s%-*s: %s %s\n",3,"",MESSAGE_MARGIN-3,"-q/--quiet","Do not print the banner or progress messages." ,"[off]");
@@ -69,14 +67,12 @@ int print_kalign_help(char * argv[])
         fprintf(stdout,"%*s%-*s: %s %s\n",3,"",MESSAGE_MARGIN-3,"--gpe","Gap extension penalty (number >= 0)." ,"[fitted]");
         fprintf(stdout,"%*s%-*s: %s %s\n",3,"",MESSAGE_MARGIN-3,"--tgpe","Terminal gap extension penalty (number >= 0)." ,"[fitted]");
         fprintf(stdout,"%*s%-*s: %s %s\n",3,"",MESSAGE_MARGIN-3,"--vsm-mode","Substitution offset: 0 from mean distance to anchor sequences, 1 from identity at each merge (bounded)." ,"[fitted]");
-        fprintf(stdout,"%*s%-*s: %s %s\n",3,"",MESSAGE_MARGIN-3,"--vsm-kappa","Per-merge offset: fraction of the offset bound (number >= 0)." ,"[fitted]");
-        fprintf(stdout,"%*s%-*s: %s %s\n",3,"",MESSAGE_MARGIN-3,"--vsm-dzero","Per-merge offset: distance where the offset is 0 (number >= 0)." ,"[fitted]");
-        fprintf(stdout,"%*s%-*s: %s %s\n",3,"",MESSAGE_MARGIN-3,"--guide-dist","Guide-tree distance: 0 BPM, 1 pairwise alignment." ,"[fitted]");
+        fprintf(stdout,"%*s%-*s: %s %s\n",3,"",MESSAGE_MARGIN-3,"--vsm-kappa","With --vsm-mode 1: fraction of the offset bound (0-1)." ,"[fitted]");
+        fprintf(stdout,"%*s%-*s: %s %s\n",3,"",MESSAGE_MARGIN-3,"--vsm-dzero","With --vsm-mode 1: distance where the offset is 0 (number >= 0)." ,"[fitted]");
 
         fprintf(stdout,"\nAccurate only (cannot be used with --mode fast):\n\n");
         fprintf(stdout,"%*s%-*s: %s %s\n",3,"",MESSAGE_MARGIN-3,"--fill-in 0-3","Place unaligned consensus residues (0 off, 1 realign, 2 project, 3 attach)." ,"[fitted]");
-        fprintf(stdout,"%*s%-*s: %s %s\n",3,"",MESSAGE_MARGIN-3,"--fill-anchor-frac F","Fill-in anchor needs >= F*numseq residues (min 2; 0-1)." ,"[fitted]");
-        fprintf(stdout,"%*s%-*s: %s %s\n",3,"",MESSAGE_MARGIN-3,"--fill-support N","Attach fill-in: votes needed to join a column (integer >= 1)." ,"[fitted]");
+        fprintf(stdout,"%*s%-*s: %s %s\n",3,"",MESSAGE_MARGIN-3,"--fill-anchor-frac F","With --fill-in 1 or 2: an anchor needs >= F*numseq residues (min 2; 0-1)." ,"[fitted]");
 
         fprintf(stdout,"\nConfidence (per-column confidence exists only with --mode accurate;\nwith --mode fast these options have no effect):\n\n");
         fprintf(stdout,"%*s%-*s: %s %s\n",3,"",MESSAGE_MARGIN-3,"--confidence-threshold","Mask columns below this confidence (0-1)." ,"[off]");
@@ -84,8 +80,8 @@ int print_kalign_help(char * argv[])
         fprintf(stdout,"%*s%-*s: %s %s\n",3,"",MESSAGE_MARGIN-3,"--confidence-output","Write per-column confidence to file." ,"[off]");
 
         fprintf(stdout,"\nAdding sequences (cannot be combined with --mode or the fast-only and accurate-only options):\n\n");
-        fprintf(stdout,"%*s%-*s: %s %s\n",3,"",MESSAGE_MARGIN-3,"--add FILE","New sequences to add to existing alignment." ,"[off]");
-        fprintf(stdout,"%*s%-*s: %s %s\n",3,"",MESSAGE_MARGIN-3,"--existing FILE","Existing alignment (new seqs added to this)." ,"[off]");
+        fprintf(stdout,"%*s%-*s: %s %s\n",3,"",MESSAGE_MARGIN-3,"--add FILE","New sequences, aligned one after the other to the existing alignment." ,"[off]");
+        fprintf(stdout,"%*s%-*s: %s %s\n",3,"",MESSAGE_MARGIN-3,"--existing FILE","Existing alignment. Its rows get gaps where a new sequence needs a new column." ,"[off]");
 
         fprintf(stdout,"\n");
         fprintf(stdout,"%*s%-*s: %s %s\n",3,"",MESSAGE_MARGIN-3,"-V/-v/--version","Prints version." ,"[NA]"  );
@@ -216,11 +212,9 @@ int main(int argc, char *argv[])
                         {"vsm-mode",  required_argument, 0, OPT_VSM_MODE},
                         {"vsm-kappa",  required_argument, 0, OPT_VSM_KAPPA},
                         {"vsm-dzero",  required_argument, 0, OPT_VSM_DZERO},
-                        {"guide-dist",  required_argument, 0, OPT_GUIDE_DIST},
                         {"mode",  required_argument, 0, OPT_MODE},
                         {"fill-in",  required_argument, 0, OPT_FILL_IN},
                         {"fill-anchor-frac",  required_argument, 0, OPT_FILL_ANCHOR_FRAC},
-                        {"fill-support",  required_argument, 0, OPT_FILL_SUPPORT},
                         {"nthreads",  required_argument, 0, 'n'},
                         {"confidence-threshold", required_argument, 0, OPT_CONF_THRESHOLD},
                         {"confidence-style", required_argument, 0, OPT_CONF_STYLE},
@@ -290,8 +284,8 @@ int main(int argc, char *argv[])
                         if(!fast_only_opt) fast_only_opt = "--vsm-mode";
                         break;
                 case OPT_VSM_KAPPA:
-                        if(parse_nonneg_float_arg(optarg, &param->vsm_kappa) != OK){
-                                ERROR_MSG("--vsm-kappa must be a number >= 0, got '%s'", optarg);
+                        if(parse_nonneg_float_arg(optarg, &param->vsm_kappa) != OK || param->vsm_kappa > 1.0f){
+                                ERROR_MSG("--vsm-kappa must be a number in [0, 1], got '%s'", optarg);
                         }
                         if(!fast_only_opt) fast_only_opt = "--vsm-kappa";
                         break;
@@ -300,14 +294,6 @@ int main(int argc, char *argv[])
                                 ERROR_MSG("--vsm-dzero must be a number >= 0, got '%s'", optarg);
                         }
                         if(!fast_only_opt) fast_only_opt = "--vsm-dzero";
-                        break;
-                case OPT_GUIDE_DIST:
-                        if(parse_int_arg(optarg, &param->guide_dist) != OK ||
-                           (param->guide_dist != KALIGN_GUIDE_DIST_BPM &&
-                            param->guide_dist != KALIGN_GUIDE_DIST_PAIRALN)){
-                                ERROR_MSG("--guide-dist must be 0 (BPM) or 1 (pairwise alignment), got '%s'", optarg);
-                        }
-                        if(!fast_only_opt) fast_only_opt = "--guide-dist";
                         break;
                 case OPT_MODE:
                         param->mode = optarg;
@@ -325,12 +311,6 @@ int main(int argc, char *argv[])
                                 ERROR_MSG("--fill-anchor-frac must be a number in [0, 1], got '%s'", optarg);
                         }
                         if(!accurate_only_opt) accurate_only_opt = "--fill-anchor-frac";
-                        break;
-                case OPT_FILL_SUPPORT:
-                        if(parse_int_arg(optarg, &param->fill_support) != OK || param->fill_support < 1){
-                                ERROR_MSG("--fill-support must be an integer >= 1, got '%s'", optarg);
-                        }
-                        if(!accurate_only_opt) accurate_only_opt = "--fill-support";
                         break;
                 case OPT_CONF_THRESHOLD:
                         if(parse_float_arg(optarg, &param->confidence_threshold) != OK ||
@@ -419,6 +399,14 @@ int main(int argc, char *argv[])
                 if(!mode_is_accurate(param->mode) && accurate_only_opt){
                         ERROR_MSG("%s cannot be used with --mode fast: it only applies to the accurate ensemble. Use --mode accurate.", accurate_only_opt);
                 }
+                /* no option without effect */
+                if((param->vsm_kappa >= 0.0f || param->vsm_dzero >= 0.0f) && param->vsm_mode != 1){
+                        ERROR_MSG("%s needs --vsm-mode 1.", param->vsm_kappa >= 0.0f ? "--vsm-kappa" : "--vsm-dzero");
+                }
+                if(param->fill_anchor_frac >= 0.0f &&
+                   param->fill_in != KALIGN_FILL_REALIGN && param->fill_in != KALIGN_FILL_PROJECT){
+                        ERROR_MSG("--fill-anchor-frac needs --fill-in 1 or --fill-in 2.");
+                }
         }
 
         param->num_infiles = 0;
@@ -470,7 +458,7 @@ int main(int argc, char *argv[])
                 }
         }
 
-        RUN(check_msa_format_string(param->format));
+        RUN(kalign_check_format(param->format));
         RUN(set_aln_type(in_type, &param->type));
 
         RUN(run_kalign(param));
@@ -561,11 +549,9 @@ int run_kalign(struct parameters* param)
                 if(param->vsm_mode >= 0) runs[k].vsm_mode = param->vsm_mode;
                 if(param->vsm_kappa >= 0.0f) runs[k].vsm_kappa = param->vsm_kappa;
                 if(param->vsm_dzero >= 0.0f) runs[k].vsm_dzero = param->vsm_dzero;
-                if(param->guide_dist >= 0) runs[k].guide_dist = param->guide_dist;
         }
         if(param->fill_in >= 0) ens.fill_in = param->fill_in;
         if(param->fill_anchor_frac >= 0.0f) ens.fill_anchor_frac = param->fill_anchor_frac;
-        if(param->fill_support >= 1) ens.fill_support = param->fill_support;
 
         /* Without confidence options the alignment is written straight from
            the gap counts (kalign_write_msa), never held as numseq x alnlen */

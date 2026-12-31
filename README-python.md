@@ -17,9 +17,8 @@ kernels (for testing). Windows is not supported.
 Optional dependencies for ecosystem integration:
 
 ```bash
-pip install kalign-python[biopython]    # Biopython integration (fmt="biopython", I/O helpers)
+pip install kalign-python[biopython]    # Biopython integration (fmt="biopython")
 pip install kalign-python[skbio]        # scikit-bio integration (fmt="skbio")
-pip install kalign-python[io]           # I/O helpers (requires Biopython)
 pip install kalign-python[analysis]     # pandas + matplotlib for downstream analysis
 pip install kalign-python[all]          # all of the above
 ```
@@ -62,15 +61,12 @@ then scored on held-out data that the fit did not use. The fit code, the records
 the settings are in [presets/](presets/) (`presets/recipe`, `presets/docs`,
 `presets/results`).
 
-Options that change a single alignment are only allowed with fast mode, and
-options for the ensemble only with accurate mode. Anything else raises a
-`ValueError`; nothing is changed silently.
+Options that change a single alignment are only allowed with fast mode.
+Anything else raises a `ValueError`; nothing is changed silently.
 
 - Fast mode only: `gap_open`, `gap_extend`, `terminal_gap_extend`. They
   override the fitted values. With `mode="accurate"` they raise
   `ValueError`, because the accurate ensemble uses its fitted settings.
-- Accurate mode only: `fill_in`, `fill_anchor_frac`, `fill_support`. With
-  fast mode they raise `ValueError`.
 - Allowed in both modes: `seq_type`, `n_threads`, `fmt`, `ids`.
 
 ```python
@@ -99,15 +95,19 @@ aligned = kalign.align(
     n_threads=None,         # int >= 1, or None for the default (1; see Threading)
     fmt="plain",            # "plain", "biopython", "skbio"
     ids=None,               # list of str (for biopython/skbio output)
-    fill_in=None,           # accurate mode only: None/"off", "realign", "project", "attach"
-    fill_anchor_frac=None,  # fill-in anchor column threshold (0-1)
-    fill_support=None,      # "attach" vote threshold (int >= 1)
 )
 ```
 
 Returns a list of aligned strings (default), a `Bio.Align.MultipleSeqAlignment` (`fmt="biopython"`), or a `skbio.TabularMSA` (`fmt="skbio"`).
 
 With `mode="accurate"` (or `mode="recall"`) and `fmt="biopython"`, per-residue confidence is attached as HMMER-style PP `letter_annotations["posterior_probability"]`.
+
+Characters are treated by one rule, the same for lists, files and the command
+line: letters are residues; white space is ignored; `-`, `.`, `_` and `~` are
+gaps, which are removed before aligning; digits, `*` and other punctuation are
+removed with a `UserWarning` that lists them. A sequence without residues, a
+control character or a non-ASCII character raises an exception (`ValueError`
+for lists, `RuntimeError` for files).
 
 ### `kalign.align_from_file()`
 
@@ -159,12 +159,12 @@ Write aligned sequences to a file:
 kalign.write_alignment(aligned, "output.fasta", format="fasta", ids=ids)
 ```
 
-Supported formats: `fasta`, `clustal`, `stockholm`, `phylip` (non-FASTA formats require Biopython). `column_confidence` and `residue_confidence` are written only in Stockholm format.
+Supported formats: `fasta`, `msf`, `clustal`, `stockholm`, `phylip`. FASTA, MSF and Clustal are written by the C library, exactly as by the command line; no format needs another package. In MSF, Clustal and Stockholm files white space ends a name: the first word of each ID is written, and IDs that are then empty or equal are changed with a `UserWarning`. `column_confidence` and `residue_confidence` are written only in Stockholm format.
 
 ### Other functions
 
-- `kalign.align_file_to_file(input_file, output_file, format="fasta", ...)`: align a file and write the result in one call, without building Python lists. Output formats: `fasta`, `msf`, `clu`. Takes the same `mode`, `seq_type`, `n_threads` and fast-mode gap options as `align()`.
-- `kalign.add_to_alignment(existing, new_sequences, output, format="fasta", n_threads=None, seq_type="auto")`: add sequences from a file to an existing alignment file. The existing rows keep their gaps. Output formats: `fasta`, `msf`, `clu`.
+- `kalign.align_file_to_file(input_file, output_file, format="fasta", ...)`: align a file and write the result in one call, without building Python lists. Output formats: `fasta`, `msf`, `clustal`. Takes the same `mode`, `seq_type`, `n_threads` and fast-mode gap options as `align()`.
+- `kalign.add_to_alignment(existing, new_sequences, output, format="fasta", n_threads=None, seq_type="auto")`: add sequences from a file to an existing alignment file. No residue is dropped: where a new sequence has residues that fit no column, a new column is opened and the other rows get a gap there. Residues of the existing alignment that shared a column still do. Output formats: `fasta`, `msf`, `clustal`. `n_threads` has no effect here.
 - `kalign.mask_alignment(result, threshold=0.5, style="lowercase")`: return a copy of an `AlignedSequences` result from `align_from_file(..., mode="accurate")` in which residues in columns below the confidence threshold are lowercased (`style="lowercase"`) or replaced by `-` (`style="remove"`).
 - `kalign.filter_alignment(result, threshold=0.5)`: return a copy of such a result without the columns below the confidence threshold.
 - `kalign.write_confidence(path, result)`: write the per-column confidence of such a result to a text file, one value per line.
@@ -270,7 +270,12 @@ from Bio import AlignIO
 AlignIO.write(aln, "output.clustal", "clustal")
 ```
 
-### I/O helpers (`kalign.io`)
+## I/O helpers (`kalign.io`)
+
+Files are read by the C library, as on the command line: FASTA, MSF and
+Clustal, recognised by content. Biopython is not needed. For other formats
+(GenBank, EMBL, ...) read the file with Biopython and pass the sequences to
+`kalign.align()`.
 
 ```python
 sequences = kalign.io.read_fasta("input.fasta")

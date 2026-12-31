@@ -254,7 +254,7 @@ int main(int argc, char *argv[])
                 }
         }
 
-        RUN(check_msa_format_string(param->format));
+        RUN(kalign_check_format(param->format));
 
         if(param->num_infiles == 0){
                 if (!isatty(fileno(stdin))){

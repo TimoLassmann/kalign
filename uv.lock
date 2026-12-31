@@ -1409,7 +1409,7 @@ wheels = [
 
 [[package]]
 name = "kalign-python"
-version = "4.0.1"
+version = "4.0.2"
 source = { editable = "." }
 dependencies = [
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
@@ -1463,9 +1463,6 @@ docs = [
     { name = "sphinx", version = "9.2.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.13'" },
     { name = "sphinx-rtd-theme" },
 ]
-io = [
-    { name = "biopython" },
-]
 skbio = [
     { name = "scikit-bio" },
 ]
@@ -1489,7 +1486,6 @@ requires-dist = [
     { name = "biopython", marker = "extra == 'all'", specifier = ">=1.85" },
     { name = "biopython", marker = "extra == 'biopython'", specifier = ">=1.85" },
     { name = "biopython", marker = "extra == 'dev'", specifier = ">=1.85" },
-    { name = "biopython", marker = "extra == 'io'", specifier = ">=1.85" },
     { name = "black", marker = "extra == 'dev'" },
     { name = "build", marker = "extra == 'dev'" },
     { name = "dash", marker = "extra == 'benchmark'", specifier = ">=2.14" },

@@ -145,7 +145,7 @@ int kalign_single_run(struct msa *msa,
         RUN(sl_opts_resolve(&msa->tree, cfg));
 
         /* Input check (also sets ranks) */
-        RUN(kalign_essential_input_check(msa, 0));
+        RUN(kalign_essential_input_check(msa));
 
         if(msa->aligned != ALN_STATUS_UNALIGNED){
                 RUN(dealign_msa(msa));

@@ -43,10 +43,13 @@ Executables registered with `add_test`:
 - `poar_key_test` - POAR key handling
 - `threadpool_test` - thread pool
 - `dssim` (test `DSSIM_takes_a_min`) - distance similarity
+- `output_test` (test `kalign_output_test`) - what Kalign writes: residues, names, formats and `--add`, through the library and the command line. Its input cases are in `tests/data/input_rules.tsv`, which `tests/python/test_output.py` reads too: add a case there and it is checked for files, arrays, the command line and Python.
+
+`kalign_consumer` builds a small project against the installed library and the source tree (`tests/consumer/`).
 
 Executables built but not registered as tests: `kalign_io_test`, `kalign_lib_test`, `kalign_cmp_test`, `largebench`.
 
-Fuzz targets (`tests/fuzz`, see its README): `fuzz_read`, `fuzz_align`, `fuzz_arr`, `fuzz_add`. Every build runs their regression corpus (`tests/fuzz/corpus/<target>/`) through a plain `main()` as `kalign_fuzz_corpus_<target>`; `-DKALIGN_FUZZ=ON` (clang with libFuzzer) builds the libFuzzer binaries (fuzzing is run by hand, not in CI). Add every input that once crashed Kalign to the corpus.
+Fuzz targets (`tests/fuzz`, see its README): `fuzz_read`, `fuzz_align`, `fuzz_arr`, `fuzz_add`. The targets abort when a sequence loses a residue or a written file reads back differently (`fuzz_check.h`). Every build runs their regression corpus (`tests/fuzz/corpus/<target>/`) through a plain `main()` as `kalign_fuzz_corpus_<target>`; `-DKALIGN_FUZZ=ON` (clang with libFuzzer) builds the libFuzzer binaries (fuzzing is run by hand, not in CI). Add every input that once crashed Kalign to the corpus.
 
 Command-line tests run `kalign-bin` on the Balibase files in `tests/data/` (`kalign_itest_*`) or run CMake scripts: `preset_golden.cmake` (fast, accurate and the `default` alias on protein and DNA inputs must match golden SHA-256 values), `seq_type_cli.cmake`, `bad_input_cli.cmake`, `foreign_chars_test.cmake`, `deep_tree_test.cmake`. `kalign_threads_capped` checks the thread cap. `simd_compare.cmake` runs the golden cases with `KALIGN_SIMD=scalar` (`kalign_preset_golden_scalar`) and compares vector and plain output on generated inputs of 1,300 and 2,000 sequences (`kalign_simd_vs_scalar_*`, input from `gen_many_seqs.cmake`) and on DNA inputs with tied guide-tree distances (`kalign_sl_ties_*`, `tests/data/sl_ties/`, outputs pinned by SHA-256).
 
@@ -71,7 +74,7 @@ Kalign 4 has two modes, selected with `--mode` (CLI) or `mode=` (Python):
 
 There are four fitted settings: protein and DNA/RNA, each for fast and accurate. They are in `lib/src/mode_presets.h`, which is generated from `presets/` by `presets/release/emit_c_presets.py`. Do not edit it by hand.
 
-Options that change one alignment (gap penalties, VSM, guide distance) apply to fast only; ensemble options (`--fill-*`) apply to accurate only. The library entry points are `kalign_align_full` (every run passed explicitly) and `kalign_align_mode` (runs a named mode like the command line).
+Options that change one alignment (gap penalties, `--vsm-*`) apply to fast only; ensemble options (`--fill-in`, `--fill-anchor-frac`) apply to accurate only. The `--vsm-*` and `--fill-*` options are development options: in the help text, not in the READMEs. An option that would have no effect is an error. The library entry points are `kalign_align_full` (every run passed explicitly) and `kalign_align_mode` (runs a named mode like the command line).
 
 ### Alignment Engine (`lib/src/aln_*.c`)
 - `aln_seqseq.c`, `aln_seqprofile.c`, `aln_profileprofile.c` - scalar DP for sequence-sequence, sequence-profile and profile-profile
@@ -85,9 +88,9 @@ Options that change one alignment (gap penalties, VSM, guide distance) apply to 
 - `consensus_msa.c`, `consensus_fill.c`, `poar.c` - consensus alignment and confidence
 
 ### I/O (`lib/src/msa_*.c`)
-- `msa_io.c` - reading and writing FASTA, MSF, Clustal
+- `msa_io.c` - reading and writing FASTA, MSF, Clustal, also for the Python package (no second parser there)
 - `msa_alloc.c` - memory management for sequence data
-- `msa_op.c` - sequence operations
+- `msa_op.c` - sequence operations; `msa_add_char` is the one rule for sequence characters (all readers and in-memory input)
 
 ### Guide Tree and Distances
 - `sequence_distance.c`, `euclidean_dist.c`, `guide_dist.c` - distances

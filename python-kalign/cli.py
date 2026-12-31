@@ -55,8 +55,8 @@ def _build_parser() -> argparse.ArgumentParser:
         "--format",
         default="fasta",
         help=(
-            "Output format: fasta (fa), clustal (aln), stockholm (sto), "
-            "phylip (phy). Case-insensitive (default: fasta). "
+            "Output format: fasta (fa, afa), msf, clustal (clu, aln), "
+            "stockholm (sto), phylip (phy). Case-insensitive (default: fasta). "
             "Confidence annotations are written only for stockholm."
         ),
     )
@@ -118,43 +118,6 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _write_stdout(
-    names: list[str],
-    sequences: list[str],
-    fmt: str,
-    column_confidence: Optional[list[float]] = None,
-    residue_confidence: Optional[list[list[float]]] = None,
-) -> None:
-    import kalign
-
-    fmt_lower = fmt.lower()
-    if fmt_lower in {"fasta", "fa"}:
-        kalign.io.write_fasta(sequences, sys.stdout, ids=names)
-        return
-
-    if fmt_lower in {"clustal", "aln"}:
-        kalign.io.write_clustal(sequences, sys.stdout, ids=names)
-        return
-
-    if fmt_lower in {"stockholm", "sto"}:
-        kalign.io.write_stockholm(
-            sequences,
-            sys.stdout,
-            ids=names,
-            column_confidence=column_confidence,
-            residue_confidence=residue_confidence,
-        )
-        return
-
-    if fmt_lower in {"phylip", "phy"}:
-        kalign.io.write_phylip(sequences, sys.stdout, ids=names)
-        return
-
-    raise ValueError(
-        f"Invalid format: {fmt}. Must be one of: fasta, clustal, stockholm, phylip"
-    )
-
-
 def main(argv: Optional[list[str]] = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
@@ -182,29 +145,14 @@ def main(argv: Optional[list[str]] = None) -> int:
             mode=args.mode,
         )
 
-        write_kwargs = dict(
+        kalign.write_alignment(
+            result.sequences,
+            sys.stdout if args.output == "-" else args.output,
             format=args.format,
             ids=result.names,
+            column_confidence=result.column_confidence,
+            residue_confidence=result.residue_confidence,
         )
-        if result.column_confidence is not None:
-            write_kwargs["column_confidence"] = result.column_confidence
-        if result.residue_confidence is not None:
-            write_kwargs["residue_confidence"] = result.residue_confidence
-
-        if args.output == "-":
-            _write_stdout(
-                result.names,
-                result.sequences,
-                args.format,
-                column_confidence=result.column_confidence,
-                residue_confidence=result.residue_confidence,
-            )
-        else:
-            kalign.write_alignment(
-                result.sequences,
-                args.output,
-                **write_kwargs,
-            )
 
         return 0
     except KeyboardInterrupt:

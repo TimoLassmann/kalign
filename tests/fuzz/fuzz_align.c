@@ -1,11 +1,13 @@
 /* Fuzz target: read a file and align it, as the command line does.
  * The first byte picks the mode (bit 0: fast or accurate) and the sequence
- * type override (bits 1-2: auto, protein, DNA, RNA); the rest is the file. */
+ * type override (bits 1-2: auto, protein, DNA, RNA); the rest is the file.
+ * The alignment must hold the residues that were read, in every format. */
 
 #include "fuzz_common.h"
 
 #include "kalign/kalign.h"
 #include "msa_struct.h"
+#include "fuzz_check.h"
 
 static int small_enough(struct msa* msa)
 {
@@ -36,11 +38,12 @@ int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
         const char* path = fuzz_write_tmp(0, data + 1, size - 1);
 
         if(kalign_read_input((char*)path, &msa, 1) == 0 && msa && small_enough(msa)){
+                struct residues before = get_residues(msa);
                 if(kalign_align_mode(msa, mode, seq_type, 1) == 0){
-                        kalign_write_msa(msa, (char*)fuzz_tmp_path(1), "fasta");
-                        kalign_write_msa(msa, (char*)fuzz_tmp_path(1), "msf");
-                        kalign_write_msa(msa, (char*)fuzz_tmp_path(1), "clu");
+                        check_rows(msa, &before);
+                        check_round_trip(msa, &before);
                 }
+                free_residues(&before);
         }
         kalign_free_msa(msa);
         kalign_clear_error();

@@ -378,5 +378,28 @@ add_test(
   )
 set_tests_properties(edist_order_test_scalar PROPERTIES ENVIRONMENT "KALIGN_SIMD=scalar")
 
+# What Kalign writes: residues, names, formats and --add, through the library
+# (files and arrays) and the command line. tests/python/test_output.py reads
+# the same table of cases.
+add_executable(output_test
+  output_test.c
+  )
+target_link_libraries(output_test tldevel ${PROJECT_NAME}_static)
+
+add_test(
+  NAME kalign_output_test
+  COMMAND output_test $<TARGET_FILE:kalign-bin> ${CMAKE_CURRENT_SOURCE_DIR}/data ${CMAKE_CURRENT_BINARY_DIR}/output_test
+  )
+
+# Another CMake project can use Kalign: find_package after an install, and
+# add_subdirectory.
+add_test(
+  NAME kalign_consumer
+  COMMAND ${CMAKE_COMMAND} -DBUILD=${PROJECT_BINARY_DIR} -DSOURCE=${PROJECT_SOURCE_DIR}
+          -DCONFIG=$<CONFIG> -DCC=${CMAKE_C_COMPILER} "-DCFLAGS=${CMAKE_C_FLAGS}"
+          -DWORK=${CMAKE_CURRENT_BINARY_DIR}/consumer
+          -P ${CMAKE_CURRENT_SOURCE_DIR}/consumer/run.cmake
+  )
+
 # Fuzz targets: the regression corpus is replayed by every build (see tests/fuzz).
 add_subdirectory(fuzz)
