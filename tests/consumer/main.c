@@ -1,5 +1,6 @@
 #include <kalign/kalign.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 int main(void)
@@ -12,5 +13,9 @@ int main(void)
                 return 1;
         }
         printf("%s\n%s\n", aligned[0], aligned[1]);
-        return !(aln_len == 22 && strcmp(aligned[0], seq[0]) == 0);
+        const int ok = aln_len == 22 && strcmp(aligned[0], seq[0]) == 0;
+        free(aligned[0]);
+        free(aligned[1]);
+        free(aligned);
+        return !ok;
 }

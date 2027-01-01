@@ -167,3 +167,37 @@ def test_warnings_as_errors():
         for _ in range(3):
             with pytest.raises(UserWarning, match="Removed 1 character"):
                 kalign.align(["MKTAYIAKQR*", "MKTAYIKQR"])
+
+
+def test_gap_penalties_match_command_line(tmp_path):
+    """Each gap penalty reaches the alignment: it changes the result, in the
+    same way as the option of the command line."""
+    sequences = ["STSHSEPT", "TYQSANCT", "LSTSHVLAYCT"]
+    path = tmp_path / "in.fa"
+    path.write_text("".join(f">s{i}\n{s}\n" for i, s in enumerate(sequences)))
+    out = tmp_path / "out.fa"
+    default = kalign.align(sequences)
+    for option, flag, value in [
+        ("gap_open", "--gpo", 2.0),
+        ("gap_extend", "--gpe", 5.0),
+        ("terminal_gap_extend", "--tgpe", 5.0),
+    ]:
+        rows = kalign.align(sequences, **{option: value})
+        assert rows != default, option
+        command = [sys.executable, "-m", "kalign.cli", "-i", str(path)]
+        subprocess.run(command + ["-o", str(out), flag, str(value)], check=True)
+        assert kalign.io.read_fasta(out) == rows, option
+
+
+def test_threads_do_not_change_the_alignment():
+    sequences = ["ATCGATCGATCG", "ATCGTCGATCG", "ATCGATCATCG", "ATCGATCGAGATCG"]
+    one = kalign.align(sequences, seq_type="dna", n_threads=1)
+    assert kalign.align(sequences, seq_type="dna", n_threads=2) == one
+
+
+def test_generate_test_sequences():
+    sequences = kalign.generate_test_sequences(
+        n_seq=5, n_obs=3, dna=True, length=30, seed=42
+    )
+    assert len(sequences) == 5
+    assert all(s and set(s) <= set("ACGT") for s in sequences)

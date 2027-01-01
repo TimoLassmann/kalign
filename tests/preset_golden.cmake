@@ -1,6 +1,6 @@
 # Preset golden test (Kalign 4).
 #
-# Runs `kalign --mode <m> -n 1` for both modes (and the "default" alias) on
+# Runs `kalign --mode <m> -n <THREADS>` (default 1) for both modes (and the "default" alias) on
 # small protein and DNA inputs in tests/data and compares the SHA-256 of each
 # output with golden hashes. The golden outputs were generated through the
 # Python path the re-fit evaluated (kalign._core.ensemble_custom_file_to_file
@@ -15,7 +15,8 @@
 # and paste the printed lines into GOLDEN below.
 #
 # Invoked by ctest as:
-#   cmake -DKALIGN=<kalign binary> -DDATA=<tests/data> -DOUT=<scratch dir> -P preset_golden.cmake
+#   cmake -DKALIGN=<kalign binary> -DDATA=<tests/data> -DOUT=<scratch dir>
+#         [-DTHREADS=<n>] -P preset_golden.cmake
 
 set(GOLDEN
   "fast:BB11001.tfa:a59470180769f9dfa6b786a29cd510141c9bd4f1dd3b46f15a63cab83ad429ac"
@@ -36,6 +37,9 @@ foreach(v KALIGN DATA OUT)
     message(FATAL_ERROR "preset_golden.cmake: -D${v}=... is required")
   endif()
 endforeach()
+if(NOT DEFINED THREADS)
+  set(THREADS 1)
+endif()
 
 file(MAKE_DIRECTORY "${OUT}")
 set(n_fail 0)
@@ -47,7 +51,7 @@ foreach(entry IN LISTS GOLDEN)
   set(out_file "${OUT}/${mode}_${input}.fasta")
   file(REMOVE "${out_file}")
   execute_process(
-    COMMAND "${KALIGN}" --mode ${mode} -n 1 -i "${DATA}/${input}" -o "${out_file}"
+    COMMAND "${KALIGN}" --mode ${mode} -n ${THREADS} -i "${DATA}/${input}" -o "${out_file}"
     RESULT_VARIABLE rc
     OUTPUT_QUIET ERROR_QUIET)
   if(NOT rc EQUAL 0 OR NOT EXISTS "${out_file}")

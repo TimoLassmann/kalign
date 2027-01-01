@@ -1,0 +1,14 @@
+# Security updates only, all in one pull request. The limit of 0 turns routine
+# version updates off; it does not apply to security updates.
+version: 2
+updates:
+  - package-ecosystem: "uv"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 0
+    groups:
+      security:
+        applies-to: security-updates
+        patterns:
+          - "*"

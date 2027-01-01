@@ -22,12 +22,7 @@ echo "uv version: $(uv --version)"
 # Build C library + Python extension
 echo ""
 echo "=== Building kalign Python package ==="
-uv pip install -e ".[dev]" 2>/dev/null || uv pip install -e .
-
-# Install benchmark dependencies
-echo ""
-echo "=== Installing benchmark dependencies ==="
-uv pip install -e ".[benchmark]"
+uv pip install -e .
 
 # Quick smoke test
 echo ""

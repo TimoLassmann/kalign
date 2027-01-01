@@ -267,13 +267,9 @@ endif()
 add_executable(bpm_utest
   src/tldevel.c
   src/tlrng.c
-  src/esl_stopwatch.c
-  src/alphabet.c
   src/bpm.c
   src/bpm_test.c
   src/kalign_simd.c
-  
-  
   )
 target_link_libraries(bpm_utest PRIVATE m)
 
@@ -282,17 +278,6 @@ add_test(
   COMMAND bpm_utest
   )
 
-add_executable(alphabet_utest
-  src/tldevel.c
-  src/alphabet.c   
-  )
-
-set_target_properties(alphabet_utest PROPERTIES COMPILE_FLAGS "-DUTEST_ALPHABET")
-add_test(
-  NAME alphabet_utest
-  COMMAND alphabet_utest
-  )
-   
 add_executable(edist_utest
   src/tldevel.c
   src/tlrng.c
@@ -307,19 +292,4 @@ set_target_properties(edist_utest PROPERTIES COMPILE_FLAGS "-DUTEST_EDIST")
 add_test(
   NAME edist_utest
   COMMAND edist_utest
-  )
-
-
-add_executable(task_utest
-  src/tldevel.c
-  src/tlrng.c
-  src/task.c  
-  )
-
-
-target_link_libraries(task_utest PRIVATE m)
-set_target_properties(task_utest PROPERTIES COMPILE_FLAGS "-DTASKWRITETEST")
-add_test(
-  NAME task_utest
-  COMMAND task_utest
   )

@@ -16,53 +16,6 @@ int clean_and_set_to_extern(struct alphabet* a);
 static int merge_multiple(struct alphabet*a,char* p,int n);
 static int merge_codes(struct alphabet*a,const int X, const int Y);
 
-#ifdef UTEST_ALPHABET
-int print_alphabet(struct alphabet* a);
-
-
-int main(void)
-{
-        struct alphabet* a = NULL;
-
-        RUNP(a = create_alphabet(ALPHA_defPROTEIN));
-
-        print_alphabet(a);
-        MFREE(a);
-        a = NULL;
-        RUNP(a = create_alphabet(ALPHA_redPROTEIN));
-
-        print_alphabet(a);
-        MFREE(a);
-
-        RUNP(a = create_alphabet(ALPHA_defDNA));
-
-        print_alphabet(a);
-        MFREE(a);
-
-        RUNP(a = create_alphabet(ALPHA_redPROTEIN2));
-
-        print_alphabet(a);
-        MFREE(a);
-
-        return EXIT_SUCCESS;
-ERROR:
-        return EXIT_FAILURE;
-}
-
-
-
-int print_alphabet(struct alphabet* a)
-{
-        fprintf(stdout,"LEN: %d\n",a->L);
-        int i;
-        for(i = 64;i < 96;i++){
-
-                fprintf(stdout,"%c\t%d\n",  (char)i, a->to_internal[i]);
-        }
-        return OK;
-}
-#endif
-
 struct alphabet* create_alphabet(int type)
 {
         struct alphabet* a = NULL;

@@ -1,18 +1,13 @@
 name: Build Python Wheels
 
+# Releases only. Pull requests and main are checked by ci.yml.
 on:
   push:
-    branches: [ main ]
     tags:
       - 'v*'
-  pull_request:
-    branches: [ main ]
-    paths:
-      - 'python-kalign/**'
-      - 'lib/**'
-      - 'CMakeLists.txt'
-      - 'pyproject.toml'
-      - '.github/workflows/wheels.yml'
+  schedule:
+    # Mondays: shows changes on GitHub's side between releases. Nothing is published.
+    - cron: '23 3 * * 1'
   workflow_dispatch:
     inputs:
       publish_target:
@@ -24,7 +19,18 @@ on:
           - none
           - testpypi
 
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
 jobs:
+  ci:
+    name: CI
+    uses: ./.github/workflows/ci.yml
+
   build_wheels:
     name: Build wheels on ${{ matrix.os }} (${{ matrix.cibw_archs }})
     runs-on: ${{ matrix.os }}
@@ -145,75 +151,23 @@ jobs:
         merge-multiple: true
         path: wheelhouse/
 
+    # By file name, so that the published package cannot be installed instead.
     - name: Test installation and import
       run: |
-        # Let pip find and install the appropriate wheel
-        echo "=== Available wheels ==="
-        ls -la wheelhouse/*.whl
-        
-        # Determine the distribution name from the wheel filenames (PEP 427)
-        # e.g. kalign_test-3.4.5-...whl -> kalign-test
-        DIST_NAME="$(ls wheelhouse/*.whl | head -n 1 | xargs basename | cut -d- -f1 | tr '_' '-')"
-        echo "=== Detected dist name: ${DIST_NAME} ==="
-
-        echo "=== Installing wheel ==="
-        pip install --find-links wheelhouse/ "${DIST_NAME}" --force-reinstall
-        
-        # Check what got installed
-        echo "=== Checking installed packages ==="
-        pip list | grep -E 'kalign' || true
-        
-        # Check the kalign module structure
-        echo "=== Checking kalign module ==="
-        python -c "
-        import sys
-        print('Python version:', sys.version)
-        print('Attempting to import kalign...')
-        try:
-            import kalign
-            print('✓ kalign imported successfully')
-            print('kalign location:', kalign.__file__)
-            import os
-            kalign_dir = os.path.dirname(kalign.__file__)
-            print('kalign dir contents:', sorted(os.listdir(kalign_dir)))
-            
-            # Check for _core specifically
-            core_files = [f for f in os.listdir(kalign_dir) if '_core' in f]
-            print('_core files found:', core_files)
-        except ImportError as e:
-            print('✗ Import failed:', str(e))
-            import os
-            import site
-            print('Site packages:', site.getsitepackages())
-            for site_dir in site.getsitepackages():
-                kalign_path = os.path.join(site_dir, 'kalign')
-                if os.path.exists(kalign_path):
-                    print(f'Found kalign at {kalign_path}')
-                    print('Contents:', sorted(os.listdir(kalign_path)))
-                    break
-            sys.exit(1)
-        "
-        
-        # Test the installation
+        tag=cp$(python -c 'import sys; print("%d%d" % sys.version_info[:2])')
+        case "$RUNNER_OS" in
+          Linux) platform='manylinux*x86_64' ;;
+          macOS) platform="macosx*$(uname -m)" ;;
+        esac
+        python -m pip install wheelhouse/*-$tag-$tag-*$platform.whl
         python -c "
         import kalign
-        print('kalign version:', kalign.__version__)
-        
-        # Test basic functionality
-        sequences = ['ATCGATCG', 'ATCGTCG', 'ATCGATCG']
-        aligned = kalign.align(sequences, seq_type='dna')
-        print('Number of aligned sequences:', len(aligned))
-        print('Alignment lengths:', [len(seq) for seq in aligned])
-        assert len(aligned) == 3
-        assert all(len(seq) == len(aligned[0]) for seq in aligned)
-        print('✓ Basic alignment test passed')
-        
-        # Test with different sequence types
-        protein_seqs = ['MKTAYIAKQRQ', 'MKTAYIAKQ', 'MKTAYIAK'] 
-        aligned_proteins = kalign.align(protein_seqs, seq_type='protein')
-        print('✓ Protein alignment test passed')
-        
-        print('All tests passed successfully!')
+        print('kalign', kalign.__version__)
+        for seqs, kind in ((['ATCGATCG', 'ATCGTCG', 'ATCGATCG'], 'dna'),
+                           (['MKTAYIAKQRQ', 'MKTAYIAKQ', 'MKTAYIAK'], 'protein')):
+            aligned = kalign.align(seqs, seq_type=kind)
+            assert len(aligned) == 3
+            assert len(set(map(len, aligned))) == 1
         "
 
   test_ecosystem:
@@ -235,9 +189,9 @@ jobs:
 
     - name: Install kalign with all extras
       run: |
-        DIST_NAME="$(ls wheelhouse/*.whl | head -n 1 | xargs basename | cut -d- -f1 | tr '_' '-')"
-        pip install --find-links wheelhouse/ "${DIST_NAME}[all]" --force-reinstall
-        pip install pytest
+        wheel=$(echo wheelhouse/*-cp312-cp312-*manylinux*x86_64.whl)
+        python -m pip install "${wheel}[all]"
+        python -m pip install pytest
 
     - name: Verify ecosystem packages are installed
       run: |
@@ -257,7 +211,7 @@ jobs:
 
   upload_pypi:
     name: Upload to PyPI
-    needs: [build_wheels, build_sdist, test_install, test_ecosystem]
+    needs: [ci, build_wheels, build_sdist, test_install, test_ecosystem]
     runs-on: ubuntu-latest
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     permissions:
@@ -274,13 +228,13 @@ jobs:
         path: dist/
 
     - name: Publish to PyPI (trusted publishing)
-      uses: pypa/gh-action-pypi-publish@release/v1
+      uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
       with:
         packages_dir: dist/
 
   upload_testpypi:
     name: Upload to TestPyPI
-    needs: [build_wheels, build_sdist, test_install, test_ecosystem]
+    needs: [ci, build_wheels, build_sdist, test_install, test_ecosystem]
     runs-on: ubuntu-latest
     if: github.event_name == 'workflow_dispatch' && inputs.publish_target == 'testpypi'
 
@@ -293,7 +247,7 @@ jobs:
         path: dist/
 
     - name: Publish to TestPyPI (API token)
-      uses: pypa/gh-action-pypi-publish@release/v1
+      uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
       with:
         user: __token__
         password: ${{ secrets.TEST_PYPI_API_TOKEN }}

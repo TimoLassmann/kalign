@@ -7,44 +7,38 @@
 #include "msa_alloc.h"
 #include "sl_tree.h"
 
+#include <string.h>
+
+/* The only place a struct msa is made: all fields zero, then the defaults that
+   are not zero, and numseq sequence pointers that are all NULL. */
+int alloc_msa_struct(struct msa** msa, int numseq)
+{
+        struct msa* m = NULL;
+        MMALLOC(m, sizeof(struct msa));
+        memset(m, 0, sizeof(struct msa));
+        m->alloc_numseq = numseq;
+        m->L = ALPHA_UNDEFINED;
+        m->biotype = ALN_BIOTYPE_UNDEF;
+        RUN(sl_opts_resolve(&m->tree, NULL));
+
+        MMALLOC(m->sequences, sizeof(struct msa_seq*) * m->alloc_numseq);
+        for(int i = 0; i < m->alloc_numseq;i++){
+                m->sequences[i] = NULL;
+        }
+        *msa = m;
+        return OK;
+ERROR:
+        kalign_free_msa(m);
+        return FAIL;
+}
+
 int alloc_msa(struct msa** msa, int numseq)
 {
         struct msa* m = NULL;
         int i;
-        MMALLOC(m, sizeof(struct msa));
-        m->sequences = NULL;
-        m->alloc_numseq = numseq;
-        m->numseq = 0;
-        m->num_profiles = 0;
-        m->L = ALPHA_UNDEFINED;
-        m->biotype = ALN_BIOTYPE_UNDEF;
-        m->mixed_types = 0;
-        m->aligned = 0;
-        m->alnlen = 0;
-        m->defer_finalise = 0;
-        m->quiet = 0;
-        m->n_gap_chars = 0;
-        for(int c = 0; c < 128; c++) m->removed[c] = 0;
-        m->seq_distances = NULL;
-        m->col_confidence = NULL;
-        m->seq_weights = NULL;
-        m->plen = NULL;
-        m->sip = NULL;
-        m->nsip = NULL;
-        m->consistency_table = NULL;
-        m->poar_consistency = NULL;
-        RUN(sl_opts_resolve(&m->tree, NULL));
-
-        MMALLOC(m->sequences, sizeof(struct msa_seq*) * m->alloc_numseq);
-
-
-
+        RUN(alloc_msa_struct(&m, numseq));
         for(i = 0; i < m->alloc_numseq;i++){
-                m->sequences[i] = NULL;
                 RUN(alloc_msa_seq(&m->sequences[i]));
-        }
-        for(i = 0; i < 128; i++){
-                m->letter_freq[i] = 0;
         }
         *msa = m;
         return OK;
@@ -118,27 +112,23 @@ void kalign_free_msa(struct msa* msa)
 }
 
 
-int alloc_msa_seq(struct msa_seq** s)
+/* The only place a struct msa_seq is made: room for alloc_len residues, no
+   gaps, empty name and sequence. */
+int alloc_msa_seq_len(struct msa_seq** s, int alloc_len)
 {
         struct msa_seq* seq = NULL;
-        int i;
         MMALLOC(seq, sizeof(struct msa_seq));
-        seq->name = NULL;
-        seq->seq = NULL;
-        seq->s = NULL;
-        seq->gaps = NULL;
-        seq->confidence = NULL;
-        seq->len = 0;
-        seq->rank = 0;
-        /* seq->name_len = 128; */
-        seq->alloc_len = 512;
+        memset(seq, 0, sizeof(struct msa_seq));
+        seq->alloc_len = alloc_len;
 
         MMALLOC(seq->name, sizeof(char)* MSA_NAME_LEN);
+        seq->name[0] = 0;
 
         MMALLOC(seq->seq, sizeof(char) * seq->alloc_len);
+        seq->seq[0] = 0;
         MMALLOC(seq->s, sizeof(uint8_t) * seq->alloc_len);
         MMALLOC(seq->gaps, sizeof(int) * (seq->alloc_len+1));
-        for(i =0;i < seq->alloc_len+1;i++){
+        for(int i = 0; i < seq->alloc_len+1;i++){
                 seq->gaps[i] = 0;
         }
         *s = seq;
@@ -146,6 +136,11 @@ int alloc_msa_seq(struct msa_seq** s)
 ERROR:
         free_msa_seq(seq);
         return FAIL;
+}
+
+int alloc_msa_seq(struct msa_seq** s)
+{
+        return alloc_msa_seq_len(s, 512);
 }
 
 int resize_msa_seq(struct msa_seq* seq)

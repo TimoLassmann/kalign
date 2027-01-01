@@ -20,6 +20,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <errno.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 #include <kalign/kalign.h>
 #include "msa_struct.h"
@@ -81,12 +85,27 @@ static int same(const struct seqs *a, const struct seqs *b, const char *what)
         return 0;
 }
 
+/* The exit status of kalign, -1 if it did not run to its end. extra is split
+   at spaces. */
 static int run_cli(const char *bin, const char *in, const char *out, const char *extra)
 {
-        char cmd[4096];
-        snprintf(cmd, sizeof(cmd), "\"%s\" -i \"%s\" -o \"%s\" -f fasta -q -n 1 %s >/dev/null 2>&1",
-                 bin, in, out, extra);
-        return system(cmd);
+        char words[256];
+        char *argv[32] = {(char*)bin, "-i", (char*)in, "-o", (char*)out, "-f", "fasta", "-q", "-n", "1"};
+        int argc = 10;
+        int status = 0;
+        snprintf(words, sizeof(words), "%s", extra);
+        for(char *w = strtok(words, " "); w && argc < 31; w = strtok(NULL, " ")) argv[argc++] = w;
+        argv[argc] = NULL;
+
+        const pid_t pid = fork();
+        if(pid == 0){
+                if(freopen("/dev/null", "w", stdout) && dup2(fileno(stdout), STDERR_FILENO) != -1){
+                        execv(bin, argv);
+                }
+                _exit(127);
+        }
+        if(pid < 0 || waitpid(pid, &status, 0) != pid || !WIFEXITED(status)) return -1;
+        return WEXITSTATUS(status);
 }
 
 /* Unaligned sequences of a file, as arrays for kalign(). */
@@ -312,11 +331,7 @@ int main(int argc, char *argv[])
                 fprintf(stderr, "usage: %s <kalign> <protein file> <dna file> <work dir>\n", argv[0]);
                 return EXIT_FAILURE;
         }
-        {
-                char cmd[2048];
-                snprintf(cmd, sizeof(cmd), "mkdir -p \"%s\"", argv[4]);
-                if(system(cmd) != 0) return EXIT_FAILURE;
-        }
+        if(mkdir(argv[4], 0777) != 0 && errno != EEXIST) return EXIT_FAILURE;
         test_file(argv[1], argv[2], argv[4], 0);
         test_file(argv[1], argv[3], argv[4], 1);
         for(int m = 0; m < 2; m++){

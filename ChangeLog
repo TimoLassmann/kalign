@@ -65,6 +65,13 @@
 	- Tests: output_test and tests/python/test_output.py check residues,
 	  names and formats from one shared table; the fuzz targets check that
 	  no residue is lost; a consumer project is built against the library.
+	  The confidence values, adding to an alignment with gaps, the k-means
+	  guide tree and the Python gap penalties are checked against known
+	  results, and accurate mode with several threads against one.
+	- Python: the extras "docs", "benchmark" and "dev" are removed. The
+	  development tools are the dependency group "dev" (uv sync).
+	- CI: one workflow with one final check, "CI passed", which uploads to
+	  PyPI wait for. tests/check-local.sh runs the same steps before a push.
 
 2026-12-17  Timo Lassmann  <timolassmann@icloud.com>
 

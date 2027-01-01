@@ -14,6 +14,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/resource.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 #include "tldevel.h"
 #include "msa_struct.h"
@@ -49,6 +51,24 @@ static char* read_file(const char* path)
                 fclose(f);
         }
         return text;
+}
+
+/* kalign -n 1 -i path_in -o path_out, with all messages in path_log. Returns
+   the exit status, -1 if Kalign did not run to its end. */
+static int run_kalign(void)
+{
+        int status = 0;
+        const pid_t pid = fork();
+        if(pid == 0){
+                if(freopen(path_log, "wb", stdout) && dup2(fileno(stdout), STDERR_FILENO) != -1){
+                        execl(kalign_bin, kalign_bin, "-n", "1", "-i", path_in, "-o", path_out, (char*)NULL);
+                }
+                _exit(127);
+        }
+        if(pid < 0 || waitpid(pid, &status, 0) != pid || !WIFEXITED(status)){
+                return -1;
+        }
+        return WEXITSTATUS(status);
 }
 
 /* Letters of a row. */
@@ -149,7 +169,6 @@ static void test_input_rules(const char* table)
                 char* want[MAX_SEQ];
                 int len[MAX_SEQ];
                 char fasta[8192] = "";
-                char cmd[8000];
                 char text[8192];
                 struct msa* msa = NULL;
                 int rc;
@@ -185,9 +204,7 @@ static void test_input_rules(const char* table)
                 }
 
                 remove(path_out);
-                snprintf(cmd, sizeof(cmd), "\"%s\" -n 1 -i \"%s\" -o \"%s\" > \"%s\" 2>&1",
-                         kalign_bin, path_in, path_out, path_log);
-                rc = system(cmd);
+                rc = run_kalign();
                 msa = NULL;
                 if(rc == 0){
                         rc = kalign_read_input(path_out, &msa, 1);
@@ -449,6 +466,20 @@ static void test_add(const char* data)
                         "---MKTAYIAWWWWWWKQRQISFVKSHFSRQ----",
                         "GSHMKTAYIAWWWWWWKQRQISFVKSHFSRQLEHH"};
         add("add with insertions", old, 3, added, 2, want);
+
+        /* existing gaps: the added sequences lack residues and belong in those
+           columns, which depends on the gap costs of aln_add.c (the protein
+           and DNA settings charge gaps differently) */
+        char* gapped[] = {"KDQKECPRVFMC", "KDQKLCPVVMMC", "---K--PVVMMS", "RDQW--PVVMLC"};
+        char* gapped_added[] = {"KDQCPVVMMC", "CPVVM"};
+        char* gapped_want[] = {"KDQKECPRVFMC", "KDQKLCPVVMMC", "---K--PVVMMS", "RDQW--PVVMLC",
+                               "KDQ--CPVVMMC", "-----CPVVM--"};
+        add("add to gapped protein", gapped, 4, gapped_added, 2, gapped_want);
+        char* gapped_dna[] = {"CGGAAAGTACTGGGG", "CGGAA----CTG---", "CGGAA----CTGGGG", "-GGAAAGTACTGGGG"};
+        char* gapped_dna_added[] = {"CGGAATGGG", "CGGAAAGTACTG"};
+        char* gapped_dna_want[] = {"CGGAAAGTACTGGGG", "CGGAA----CTG---", "CGGAA----CTGGGG", "-GGAAAGTACTGGGG",
+                                   "CGGAA-----TGGG-", "CGGAAAGTACTG---"};
+        add("add to gapped DNA", gapped_dna, 4, gapped_dna_added, 2, gapped_dna_want);
 
         char* dna[] = {"ACGTTGCAAC--GTACGGATC", "ACGTTGCAACTTGTACGG-TC"};
         char* dna_added[] = {"TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTACGTTGCAACGTACGGATC", "GATC", "A"};

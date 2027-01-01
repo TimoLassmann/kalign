@@ -264,13 +264,13 @@ int msa_add_char(struct msa* msa, struct msa_seq* seq, unsigned char c)
    quiet: input is being changed. */
 void msa_report_removed(struct msa* msa)
 {
-        char list[128 * 28];
+        char list[128 * 28] = "";
         long total = 0;
-        int p = 0;
         for(int i = 0; i < 128; i++){
                 if(msa->removed[i]){
+                        const size_t p = strlen(list);
                         total += msa->removed[i];
-                        p += snprintf(list + p, sizeof(list) - p, "%s'%c' x%ld", p ? ", " : "", i, msa->removed[i]);
+                        snprintf(list + p, sizeof(list) - p, "%s'%c' x%ld", p ? ", " : "", i, msa->removed[i]);
                 }
         }
         if(total){
@@ -587,65 +587,15 @@ int kalign_arr_to_msa(char** input_sequences, int* len, int numseq,struct msa** 
                 ASSERT(len[i] >= 0, "Sequence %d has a negative length (%d).", i + 1, len[i]);
         }
 
-        MMALLOC(msa, sizeof(struct msa));
-        msa->sequences = NULL;
-        msa->alloc_numseq = numseq;
+        RUN(alloc_msa_struct(&msa, numseq));
         msa->numseq = numseq;
-        msa->num_profiles = 0;
-        msa->L = ALPHA_UNDEFINED;
-        msa->biotype = ALN_BIOTYPE_UNDEF;
-        msa->mixed_types = 0;
-        msa->aligned = 0;
-        msa->alnlen = 0;
-        msa->defer_finalise = 0;
-        msa->plen = NULL;
-        msa->sip = NULL;
-        msa->nsip = NULL;
-        msa->seq_distances = NULL;
-        msa->col_confidence = NULL;
-        msa->seq_weights = NULL;
-        msa->run_parallel = 0;
-        msa->pool = NULL;
-        msa->consistency_table = NULL;
-        msa->poar_consistency = NULL;
-        msa->n_gap_chars = 0;
-        memset(msa->removed, 0, sizeof(msa->removed));
         msa->quiet = 1;
-        RUN(sl_opts_resolve(&msa->tree, NULL));
-        MMALLOC(msa->sequences, sizeof(struct msa_seq*) * msa->alloc_numseq);
-
-        for(int i = 0; i < 128; i++){
-                msa->letter_freq[i] = 0;
-        }
-        for(int i = 0; i < msa->alloc_numseq;i++){
-                msa->sequences[i] = NULL;       /* all set before any can fail: the error path frees them */
-        }
 
         for(int i = 0; i < msa->alloc_numseq;i++){
-                struct msa_seq* seq = NULL;
-
-                MMALLOC(seq, sizeof(struct msa_seq));
-                seq->name = NULL;
-                seq->seq = NULL;
-                seq->s = NULL;
-                seq->gaps = NULL;
-                seq->confidence = NULL;
-                seq->rank = 0;
-                seq->len = 0;
-                seq->alloc_len = len[i]+1;
-
-                MMALLOC(seq->name, sizeof(char)* MSA_NAME_LEN);
+                /* in msa before anything can fail: freed with msa on error */
+                RUN(alloc_msa_seq_len(&msa->sequences[i], len[i]+1));
+                struct msa_seq* seq = msa->sequences[i];
                 snprintf(seq->name, MSA_NAME_LEN, "seq%d", i);
-
-                MMALLOC(seq->seq, sizeof(char) * seq->alloc_len);
-                MMALLOC(seq->s, sizeof(uint8_t) * seq->alloc_len);
-                MMALLOC(seq->gaps, sizeof(int) * (seq->alloc_len+1));
-                for(int j = 0;j < seq->alloc_len+1;j++){
-
-                        seq->gaps[j] = 0;
-
-                }
-                msa->sequences[i] = seq;        /* fully allocated: freed with msa on error */
                 for(int j = 0; j < len[i];j++){
                         const unsigned char c = (unsigned char)input_sequences[i][j];
                         if(!msa_add_char(msa, seq, c)){
