@@ -1,197 +1,197 @@
 #!/usr/bin/env bash
 #
-# tests/check-local.sh — pre-push verification gate for kalign.
+# tests/check-local.sh: the checks to run before every push.
 #
-# Runs four independent test layers; each catches a different class of
-# bug.  If every required phase passes, the working tree is safe to push.
+# Runs the steps of tests/ci.sh on this machine and in a Linux container:
+#
+#   native:  lint, release, asan, python 3.14
+#   macOS:   compile Kalign and the tests for x86_64 (build only)
+#   linux:   asan (with leak detection), release, python 3.11 (needs podman)
 #
 # Usage:
-#   tests/check-local.sh           # run all four phases (~5 min)
-#   tests/check-local.sh --quick   # skip the Linux ASAN container (~30s)
-#   tests/check-local.sh --help
+#   tests/check-local.sh           # everything
+#   tests/check-local.sh --quick   # native steps only; never "Safe to push"
 #
-# Phases:
-#   1. zig build      — cross-compile sanity across aarch64-macos,
-#                       aarch64-linux, x86_64-linux-{gnu,musl}.
-#                       Catches GCC-vs-Clang divergence (e.g. an unused
-#                       variable that is in fact used inside an #ifdef).
-#   2. cmake + ctest  — native macOS Release build + 15 ctests.
-#                       Algorithmic correctness, ABI, integration.
-#   3. podman ASAN    — Ubuntu container with kalign built under ASAN
-#                       and the full ctest suite. Catches Linux glibc
-#                       behaviour that Apple's malloc hides (e.g.
-#                       uninitialised MMALLOC fields that read as zero
-#                       on macOS but garbage on Linux).
-#   4. pytest         — Python bindings, mode presets, ecosystem
-#                       integration. ~171 tests.
+# A step that did not run is NOT VERIFIED. The checks run on the working tree,
+# but a push sends commits only. The exit status is 0 only if every step ran and
+# passed and nothing is left to commit. Logs are in build-ci/logs/.
 #
-# Exits 0 only if every non-skipped phase passes.
+# KALIGN_CI_BUILD  where everything is built (default: build-ci/)
+# KALIGN_CI_JOBS   parallel jobs per side, native and Linux (default: half the cores)
+#
+# Must run with the bash 3.2 of macOS.
 
-set -u
-set -o pipefail
+set -euo pipefail
 
-cd "$(dirname "$0")/.."   # repo root
+root=$(cd "$(dirname "$0")/.." && pwd)
+cd "$root"
 
-# ---- options ----------------------------------------------------------
-QUICK=0
+quick=0
 for arg in "$@"; do
     case "$arg" in
-        --quick) QUICK=1 ;;
-        -h|--help)
-            sed -n '1,30p' "$0" | sed -n 's/^# \{0,1\}//p'
+        --quick) quick=1 ;;
+        -h | --help)
+            awk 'NR > 2 { if (!/^#/) exit; sub(/^# ?/, ""); print }' "$0"
             exit 0
             ;;
         *)
-            printf 'Unknown option: %s\n' "$arg" >&2
-            printf 'Try: %s --help\n' "$0" >&2
+            echo "unknown option: $arg (try --help)" >&2
             exit 2
             ;;
     esac
 done
 
-# ---- output helpers ---------------------------------------------------
-if [ -t 1 ]; then
-    YELLOW=$'\033[1;33m'
-    GREEN=$'\033[0;32m'
-    RED=$'\033[0;31m'
-    NC=$'\033[0m'
-else
-    YELLOW=''
-    GREEN=''
-    RED=''
-    NC=''
+build=${KALIGN_CI_BUILD:-$root/build-ci}
+mkdir -p "$build"
+build=$(cd "$build" && pwd)
+logs="$build/logs"
+rm -rf "$logs"
+mkdir -p "$logs"
+export KALIGN_CI_BUILD="$build"
+cores=$(getconf _NPROCESSORS_ONLN)
+export KALIGN_CI_JOBS=${KALIGN_CI_JOBS:-$(((cores + 1) / 2))}
+
+steps="lint release asan python-3.14"
+if [ "$(uname -s)" = Darwin ]; then
+    steps="$steps x86_64-compile"
 fi
+steps="$steps linux-asan linux-release linux-python-3.11"
 
-banner() {
-    printf '\n%s═══════════════════════════════════════════════════════════════%s\n' "$YELLOW" "$NC"
-    printf '%s  %s%s\n' "$YELLOW" "$1" "$NC"
-    printf '%s═══════════════════════════════════════════════════════════════%s\n\n' "$YELLOW" "$NC"
+# run <name> <command...>: log the output and record PASS or FAIL.
+run() {
+    local name=$1 start=$SECONDS result=PASS
+    shift
+    "$@" > "$logs/$name.log" 2>&1 < /dev/null || result=FAIL
+    echo "$result $((SECONDS - start))s" > "$logs/$name.status"
+    echo "  $result  $name ($((SECONDS - start)) s)"
 }
 
-# ---- result tracking --------------------------------------------------
-PASS_LIST=()
-FAIL_LIST=()
-SKIP_LIST=()
-
-record_pass() { PASS_LIST+=("$1"); }
-record_fail() { FAIL_LIST+=("$1"); }
-record_skip() { SKIP_LIST+=("$1 — $2"); }
-
-# ---- Phase 1: zig build ----------------------------------------------
-phase_zig() {
-    banner "Phase 1/4: zig build (cross-compile sanity)"
-    if ! command -v zig >/dev/null 2>&1; then
-        printf '%s⊘ zig not installed — skipping%s\n' "$YELLOW" "$NC"
-        record_skip "Phase 1 (zig build)" "zig not installed"
-        return 0
-    fi
-    if zig build; then
-        record_pass "Phase 1 (zig build)"
-        return 0
-    fi
-    record_fail "Phase 1 (zig build)"
-    return 1
-}
-
-# ---- Phase 2: native CMake + ctest -----------------------------------
-phase_cmake() {
-    banner "Phase 2/4: native CMake build + ctest"
-    local ncpu
-    ncpu="$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 4)"
-    mkdir -p build
-    if ( cd build \
-         && cmake .. -DCMAKE_BUILD_TYPE=Release > /dev/null \
-         && make -j"$ncpu" \
-         && ctest --output-on-failure ); then
-        record_pass "Phase 2 (cmake + ctest)"
-        return 0
-    fi
-    record_fail "Phase 2 (cmake + ctest)"
-    return 1
-}
-
-# ---- Phase 3: Linux ASAN container -----------------------------------
-phase_memcheck() {
-    banner "Phase 3/4: Linux ASAN ctest (podman memcheck container)"
-    if [ "$QUICK" = "1" ]; then
-        printf '%s⊘ skipped (--quick)%s\n' "$YELLOW" "$NC"
-        record_skip "Phase 3 (Linux ASAN)" "--quick"
-        return 0
-    fi
-    if ! command -v podman >/dev/null 2>&1; then
-        printf '%s⊘ podman not installed — skipping%s\n' "$YELLOW" "$NC"
-        record_skip "Phase 3 (Linux ASAN)" "podman not installed"
-        return 0
-    fi
-    if ! podman info >/dev/null 2>&1; then
-        printf '%s⊘ podman machine not running — try:  podman machine start%s\n' "$YELLOW" "$NC"
-        record_skip "Phase 3 (Linux ASAN)" "podman machine not running"
-        return 0
-    fi
-    if ! podman build -f Containerfile.memcheck -t kalign-memcheck . ; then
-        record_fail "Phase 3 (Linux ASAN — container build)"
-        return 1
-    fi
-    if podman run --rm kalign-memcheck bash -c \
-        "cd /kalign/build-asan && ASAN_OPTIONS='detect_leaks=0:halt_on_error=1:abort_on_error=1' ctest --output-on-failure"; then
-        record_pass "Phase 3 (Linux ASAN)"
-        return 0
-    fi
-    record_fail "Phase 3 (Linux ASAN)"
-    return 1
-}
-
-# ---- Phase 4: pytest -------------------------------------------------
-phase_python() {
-    banner "Phase 4/4: Python tests (pytest)"
-    if ! command -v uv >/dev/null 2>&1; then
-        printf '%s⊘ uv not installed — skipping%s\n' "$YELLOW" "$NC"
-        record_skip "Phase 4 (pytest)" "uv not installed"
-        return 0
-    fi
-    if ! uv pip install -e . \
-            --force-reinstall --no-deps --quiet; then
-        record_fail "Phase 4 (pytest — install)"
-        return 1
-    fi
-    if uv run pytest tests/python/ -q --no-header; then
-        record_pass "Phase 4 (pytest)"
-        return 0
-    fi
-    record_fail "Phase 4 (pytest)"
-    return 1
-}
-
-# ---- run all phases (each independent; no short-circuit) -------------
-phase_zig      || true
-phase_cmake    || true
-phase_memcheck || true
-phase_python   || true
-
-# ---- summary ---------------------------------------------------------
-banner "Summary"
-if [ "${#PASS_LIST[@]}" -gt 0 ]; then
-    for item in "${PASS_LIST[@]}"; do
-        printf '  %s✓%s %s\n' "$GREEN" "$NC" "$item"
+not_run() {
+    local reason=$1 name
+    shift
+    for name in "$@"; do
+        echo "NOT VERIFIED ($reason)" > "$logs/$name.status"
+        echo "  NOT VERIFIED  $name ($reason)"
     done
-fi
-if [ "${#SKIP_LIST[@]}" -gt 0 ]; then
-    for item in "${SKIP_LIST[@]}"; do
-        printf '  %s⊘%s %s\n' "$YELLOW" "$NC" "$item"
-    done
-fi
-if [ "${#FAIL_LIST[@]}" -gt 0 ]; then
-    for item in "${FAIL_LIST[@]}"; do
-        printf '  %s✗%s %s\n' "$RED" "$NC" "$item"
-    done
-fi
+}
+
+x86_compile() {
+    local dir="$build/x86_64"
+    rm -rf "$dir"
+    cmake -S "$root" -B "$dir" -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=x86_64 &&
+        cmake --build "$dir" --parallel "$KALIGN_CI_JOBS"
+}
+
+native_side() {
+    run lint tests/ci.sh lint
+    run release tests/ci.sh release
+    run asan tests/ci.sh asan
+    run python-3.14 tests/ci.sh python 3.14
+    if [ "$(uname -s)" = Darwin ]; then
+        run x86_64-compile x86_compile
+    fi
+}
+
+# What git would commit: tracked and new files that are not ignored.
+pack_tree() {
+    git ls-files -z --cached --others --exclude-standard |
+        while IFS= read -r -d '' file; do
+            if [ -e "$file" ]; then printf '%s\0' "$file"; fi
+        done |
+        COPYFILE_DISABLE=1 tar -c -f "$build/tree.tar" --null -T -
+}
+
+# in_linux <ci.sh arguments>: the tree is copied in, nothing is mounted from here.
+in_linux() {
+    podman run --rm -i --memory=4g -e KALIGN_CI_JOBS="$KALIGN_CI_JOBS" \
+        -v kalign-check-uv:/root/.cache/uv "$image" \
+        bash -c 'mkdir /src && tar -x -f - -C /src && cd /src && tests/ci.sh "$@" && echo KALIGN-CHECK-PASSED' ci "$@" \
+        < "$build/tree.tar"
+}
+
+# Like run(), but a step passes only if the container also says so: podman can
+# exit with 0 after a failure, for example when its disk is full.
+run_linux() {
+    local name=$1 start=$SECONDS result=PASS
+    shift
+    in_linux "$@" > "$logs/$name.log" 2>&1 || result=FAIL
+    grep -q '^KALIGN-CHECK-PASSED$' "$logs/$name.log" || result=FAIL
+    echo "$result $((SECONDS - start))s" > "$logs/$name.status"
+    echo "  $result  $name ($((SECONDS - start)) s)"
+}
+
+linux_side() {
+    local linux_steps="linux-asan linux-release linux-python-3.11"
+    if [ "$quick" = 1 ]; then
+        not_run "--quick" $linux_steps
+        return
+    fi
+    if ! command -v podman > /dev/null 2>&1; then
+        not_run "podman is not installed" $linux_steps
+        return
+    fi
+    if ! podman info > /dev/null 2>&1; then
+        not_run "podman does not answer; try: podman machine start" $linux_steps
+        return
+    fi
+    # Built once; a change of the Containerfile gives a new tag.
+    image="kalign-check:$(cksum < tests/Containerfile.check | cut -d' ' -f1)"
+    if ! podman image exists "$image"; then
+        if ! podman build -t "$image" - < tests/Containerfile.check > "$logs/linux-image.log" 2>&1; then
+            cat "$logs/linux-image.log"
+            not_run "the container image did not build" $linux_steps
+            return
+        fi
+    fi
+    if ! pack_tree; then
+        not_run "could not copy the working tree" $linux_steps
+        return
+    fi
+    run_linux linux-asan asan
+    run_linux linux-release release
+    run_linux linux-python-3.11 python 3.11
+}
+
+start=$SECONDS
+echo "Running the checks; logs in $logs"
+trap 'trap - INT TERM; kill 0' INT TERM
+native_side &
+native_pid=$!
+linux_side &
+linux_pid=$!
+wait "$native_pid" || true
+wait "$linux_pid" || true
+
+for name in $steps; do
+    if [ -f "$logs/$name.status" ] && grep -q '^FAIL' "$logs/$name.status"; then
+        printf '\n======== log of the failed step: %s ========\n' "$name"
+        cat "$logs/$name.log"
+    fi
+done
+
+printf '\nSummary (%s s)\n' "$((SECONDS - start))"
+bad=0
+for name in $steps; do
+    status="NOT VERIFIED (no result)"
+    if [ -f "$logs/$name.status" ]; then status=$(cat "$logs/$name.status"); fi
+    printf '  %-20s %s\n' "$name" "$status"
+    case "$status" in
+        PASS*) ;;
+        *) bad=1 ;;
+    esac
+done
 echo
 
-n_fail="${#FAIL_LIST[@]}"
-if [ "$n_fail" -eq 0 ]; then
-    printf '%sAll required phases passed. Safe to push.%s\n' "$GREEN" "$NC"
-    exit 0
-else
-    printf '%s%d phase(s) failed. Do NOT push.%s\n' "$RED" "$n_fail" "$NC"
+if [ "$bad" != 0 ]; then
+    echo "Do NOT push: not every step ran and passed."
     exit 1
 fi
+changes=$(git status --porcelain)
+if [ -n "$changes" ]; then
+    echo "$changes"
+    echo "All steps ran and passed, but the changes above are not committed."
+    echo "Do NOT push: commit them and run this script again."
+    exit 1
+fi
+echo "All steps ran and passed. Safe to push."
+echo "(The x86-64 CPU model job runs on GitHub only.)"

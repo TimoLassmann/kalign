@@ -16,7 +16,7 @@ typedef struct threadpool threadpool_t;
 #define ALN_STATUS_UNALIGNED 1   /* no gaps sequences may or may not have equal lengths  */
 #define ALN_STATUS_ALIGNED 2   /* sequences have equal lengths and may or may not contain gaps*/
 #define ALN_STATUS_FINAL 3   /* sequences have equal lengths and may or may not contain gaps*/
-#define ALN_STATUS_UNKNOWN 3     /* sequences have un-equal length and contain gaps  */
+#define ALN_STATUS_UNKNOWN 4   /* rows of un-equal length with gaps, or of equal length without gaps */
 
 #define ALN_BIOTYPE_PROTEIN 0
 #define ALN_BIOTYPE_DNA 1
@@ -66,7 +66,10 @@ struct msa{
         int letter_freq[128];
         uint8_t L;
         uint8_t biotype;
+        uint8_t mixed_types;    /* 1: input files of different detected types were merged (merge_msa) */
         int quiet;
+        long n_gap_chars;       /* number of - . _ ~ in the input */
+        long removed[128];      /* characters removed from the input, by code (msa_add_char) */
         void* consistency_table;    /* struct consistency_table*, NULL when disabled */
         void* poar_consistency;     /* struct poar_consistency_ctx*, NULL when disabled */
         struct tree_opts tree;

@@ -6,7 +6,7 @@ authors:
     family-names: "Lassmann"
     orcid: "https://orcid.org/0000-0002-0138-2691"
 title: "Kalign"
-version: 4.0.1
+version: 4.0.2
 # set to the day the version tag is pushed; add the Kalign 4 preprint as preferred-citation once it has a DOI
 date-released: 2026-12-17
 url: "https://github.com/TimoLassmann/kalign"

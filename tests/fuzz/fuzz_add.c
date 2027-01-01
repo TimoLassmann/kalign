@@ -1,12 +1,14 @@
 /* Fuzz target: add sequences to an existing alignment (--existing / --add).
  * The input is split at the first 0x01 byte (or in the middle if there is
  * none): the first part is the existing alignment file, the second the file
- * of sequences to add. Mirrors run_kalign's --add path. */
+ * of sequences to add. Mirrors run_kalign's --add path. No sequence may lose
+ * a residue. */
 
 #include "fuzz_common.h"
 
 #include "kalign/kalign.h"
 #include "msa_struct.h"
+#include "fuzz_check.h"
 
 static int small_enough(struct msa* msa)
 {
@@ -39,9 +41,13 @@ int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
         if(kalign_read_input((char*)p_existing, &existing, 1) == 0 && existing &&
            kalign_read_sequences((char*)p_add, &add, 1) == 0 && add &&
            small_enough(existing) && small_enough(add)){
-                if(kalign_add_sequences(existing, add, 1) == 0){
-                        kalign_write_msa(existing, (char*)fuzz_tmp_path(2), "fasta");
+                struct residues before = get_residues(existing);
+                add_residues(&before, add);
+                if(kalign_add_sequences(existing, add, 1) == 0 && add->numseq > 0){
+                        check_rows(existing, &before);
+                        check_round_trip(existing, &before);
                 }
+                free_residues(&before);
         }
         kalign_free_msa(existing);
         kalign_free_msa(add);

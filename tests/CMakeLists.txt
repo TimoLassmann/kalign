@@ -127,6 +127,17 @@ add_test(
           -P ${CMAKE_CURRENT_SOURCE_DIR}/preset_golden.cmake
   )
 
+# Several threads must give the same alignments as one, in accurate mode too.
+add_test(
+  NAME kalign_preset_golden_threads
+  COMMAND ${CMAKE_COMMAND}
+          -DKALIGN=$<TARGET_FILE:kalign-bin>
+          -DDATA=${CMAKE_CURRENT_SOURCE_DIR}/data
+          -DOUT=${CMAKE_CURRENT_BINARY_DIR}/preset_golden_threads
+          -DTHREADS=4
+          -P ${CMAKE_CURRENT_SOURCE_DIR}/preset_golden.cmake
+  )
+
 # --type (override of the detected sequence type) and the accurate size limit.
 add_test(
   NAME kalign_seq_type_cli
@@ -152,17 +163,18 @@ add_executable(kalign_api_test
   )
 target_link_libraries(kalign_api_test tldevel ${PROJECT_NAME}_static)
 
-add_test(
-  NAME kalign_api_test
-  COMMAND kalign_api_test ${CMAKE_CURRENT_SOURCE_DIR}/data/BB11001.tfa
-  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
-  )
-
-add_test(
-  NAME kalign_api_test_large
-  COMMAND kalign_api_test ${CMAKE_CURRENT_SOURCE_DIR}/data/BB30014.tfa
-  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
-  )
+# Each writes a scratch file into its working directory, so each has its own.
+foreach(t "kalign_api_test:BB11001" "kalign_api_test_large:BB30014")
+  string(REPLACE ":" ";" parts "${t}")
+  list(GET parts 0 name)
+  list(GET parts 1 input)
+  file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/scratch_${name})
+  add_test(
+    NAME ${name}
+    COMMAND kalign_api_test ${CMAKE_CURRENT_SOURCE_DIR}/data/${input}.tfa
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/scratch_${name}
+    )
+endforeach()
 
 add_test(
   NAME DSSIM_takes_a_min
@@ -211,18 +223,18 @@ set_tests_properties(kalign_threads_capped PROPERTIES PASS_REGULAR_EXPRESSION "t
 foreach(mode fast accurate)
   add_test(
     NAME kalign_foreign_chars_${mode}
-    COMMAND ${CMAKE_COMMAND} -DKALIGN=$<TARGET_FILE:kalign-bin> -DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/data/BB11001.tfa -DWORKDIR=${CMAKE_CURRENT_BINARY_DIR}/foreign_chars -DMODE=${mode} -P ${CMAKE_CURRENT_SOURCE_DIR}/foreign_chars_test.cmake
+    COMMAND ${CMAKE_COMMAND} -DKALIGN=$<TARGET_FILE:kalign-bin> -DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/data/BB11001.tfa -DWORKDIR=${CMAKE_CURRENT_BINARY_DIR}/foreign_chars_${mode} -DMODE=${mode} -P ${CMAKE_CURRENT_SOURCE_DIR}/foreign_chars_test.cmake
     )
 endforeach()
 
 # Deep guide trees must not depend on the stack size of the worker threads.
 add_test(
   NAME kalign_deep_tree_accurate_n8
-  COMMAND ${CMAKE_COMMAND} -DKALIGN=$<TARGET_FILE:kalign-bin> -DWORKDIR=${CMAKE_CURRENT_BINARY_DIR}/deep_tree -DNSEQ=2000 -DMODE=accurate -DTHREADS=8 -P ${CMAKE_CURRENT_SOURCE_DIR}/deep_tree_test.cmake
+  COMMAND ${CMAKE_COMMAND} -DKALIGN=$<TARGET_FILE:kalign-bin> -DWORKDIR=${CMAKE_CURRENT_BINARY_DIR}/deep_tree_accurate -DNSEQ=2000 -DMODE=accurate -DTHREADS=8 -P ${CMAKE_CURRENT_SOURCE_DIR}/deep_tree_test.cmake
   )
 add_test(
   NAME kalign_deep_tree_fast_n8
-  COMMAND ${CMAKE_COMMAND} -DKALIGN=$<TARGET_FILE:kalign-bin> -DWORKDIR=${CMAKE_CURRENT_BINARY_DIR}/deep_tree -DNSEQ=20000 -DMODE=fast -DTHREADS=8 -P ${CMAKE_CURRENT_SOURCE_DIR}/deep_tree_test.cmake
+  COMMAND ${CMAKE_COMMAND} -DKALIGN=$<TARGET_FILE:kalign-bin> -DWORKDIR=${CMAKE_CURRENT_BINARY_DIR}/deep_tree_fast -DNSEQ=20000 -DMODE=fast -DTHREADS=8 -P ${CMAKE_CURRENT_SOURCE_DIR}/deep_tree_test.cmake
   )
 
 # The library (kalign, kalign_align_mode) gives the same alignments as the command line.
@@ -283,19 +295,30 @@ add_test(
 # the 2,000-sequence DNA case k-means. These tests do not notice a change in
 # the summation order of the Euclidean distance (the alignments stay the
 # same); edist_order_test below is the test for that.
+# Two of the k-means cases also have a known result (the same on Arm macOS,
+# Arm Linux and x86-64 Linux), so that a change of the k-means tree is noticed.
+set(sha_kmeans_protein 740c47e53715b14a5c1bc8ed4d4f6f284c4ecaa0b73cd81df757e91fa0a2187a)
+set(sha_kmeans_dna 06a549cfd14b3e378ab2535a548f2a3651495807d6cdd9b3ab75ef6d67b8a4c6)
 foreach(mode fast accurate)
   foreach(alphabet protein dna)
+    set(expect "")
+    if(mode STREQUAL "fast" AND alphabet STREQUAL "protein")
+      set(expect -DEXPECT=${sha_kmeans_protein})
+    endif()
     add_test(
       NAME kalign_simd_vs_scalar_${mode}_${alphabet}_n1
       COMMAND ${CMAKE_COMMAND}
               -DKALIGN=$<TARGET_FILE:kalign-bin>
               -DOUT=${CMAKE_CURRENT_BINARY_DIR}/simd_vs_scalar_${mode}_${alphabet}
-              -DMODE=${mode} -DTHREADS=1 -DNSEQ=1300 -DALPHABET=${alphabet}
+              -DMODE=${mode} -DTHREADS=1 -DNSEQ=1300 -DALPHABET=${alphabet} ${expect}
               -P ${CMAKE_CURRENT_SOURCE_DIR}/simd_compare.cmake
       )
     set_tests_properties(kalign_simd_vs_scalar_${mode}_${alphabet}_n1 PROPERTIES TIMEOUT 600)
   endforeach()
 endforeach()
+# The two slowest of these: "ctest -LE slow" leaves them out (ASan runs).
+set_tests_properties(kalign_simd_vs_scalar_accurate_protein_n1 kalign_simd_vs_scalar_accurate_dna_n1
+                     PROPERTIES LABELS slow)
 add_test(
   NAME kalign_simd_vs_scalar_fast_protein_n4
   COMMAND ${CMAKE_COMMAND}
@@ -310,7 +333,7 @@ add_test(
   COMMAND ${CMAKE_COMMAND}
           -DKALIGN=$<TARGET_FILE:kalign-bin>
           -DOUT=${CMAKE_CURRENT_BINARY_DIR}/simd_vs_scalar_fast_dna2000
-          -DMODE=fast -DTHREADS=1 -DNSEQ=2000 -DALPHABET=dna
+          -DMODE=fast -DTHREADS=1 -DNSEQ=2000 -DALPHABET=dna -DEXPECT=${sha_kmeans_dna}
           -P ${CMAKE_CURRENT_SOURCE_DIR}/simd_compare.cmake
   )
 set_tests_properties(kalign_simd_vs_scalar_fast_dna2000_n1 PROPERTIES TIMEOUT 600)
@@ -329,12 +352,12 @@ set_tests_properties(kalign_simd_vs_scalar_fast_dna2000_n1 PROPERTIES TIMEOUT 60
 # six inputs happen to give the same alignment on both, but if a pinned value
 # fails on one platform only, look there first.
 set(SL_TIES
-  "t1:e17df29502290d68b1bf6f1a247351d81b40606dff1883277177a314b2b66640:0e02b19f5eeb4fa4c2ab9c25067ecdb23d859e523bdf32ba93af99464c9c412f"
+  "t1:e17df29502290d68b1bf6f1a247351d81b40606dff1883277177a314b2b66640:87dd807351e517ae5515e29f48563ab61cc432afe49fef69648c045a88803762"
   "t2:d98873baeee74b4cc4af4ae6c8af277700390bf0d7fa1db32b7e077ecd85dbda:79b7780807724787b63ab6ed4f15bc7a381454e369381e446489f7d42c2ca31d"
   "d3_1_11:e7507f1e2d394e81c1af20d44454b9d695b805b40b59f1fd1df6dc125f62e931:26b1873421d206c4c5b45ce729a4c90829c4bb00c7504ac9ba9a77fdd96fe4fa"
-  "d5_1_9:5f94c3444d7b0bd842e0ac6311882fe3d08570c084007d49bbc4d410cfd8e6b4:e70197183fdb22b4cb2307c9752842ffe2ab9d4d0c79e5b2aaaa2bf7fcf63d2b"
+  "d5_1_9:5f94c3444d7b0bd842e0ac6311882fe3d08570c084007d49bbc4d410cfd8e6b4:d09c2f3de9029a8eef35695d400b26ba7d5fa8716d923132ce5c0e832b60399c"
   "d5_1_14:ef0a4e01739a62c7d31d8f49e9a17801f4faa7a52962d8321a5dff558e307325:25125dfa008f372e8972055d95dd64509c17a8021c3e9c3c88164e2660714e53"
-  "d7_1_10:aff386b851f9c5faebfa4a45e648b7ee0fb4fb5425f859c93fe0434385cd9789:a928cf797eab74471052cd5f82fd1c2eaeefb588120cbf3cafb6a03a97e1da47"
+  "d7_1_10:aff386b851f9c5faebfa4a45e648b7ee0fb4fb5425f859c93fe0434385cd9789:a7777b50ec6844225f8ef494d579cbe2d712bd8dd9c750ed2c86b60fa9ceba3a"
 )
 foreach(entry IN LISTS SL_TIES)
   string(REPLACE ":" ";" parts "${entry}")
@@ -346,7 +369,7 @@ foreach(entry IN LISTS SL_TIES)
       NAME kalign_sl_ties_${tie}_${mode}
       COMMAND ${CMAKE_COMMAND}
               -DKALIGN=$<TARGET_FILE:kalign-bin>
-              -DOUT=${CMAKE_CURRENT_BINARY_DIR}/sl_ties
+              -DOUT=${CMAKE_CURRENT_BINARY_DIR}/sl_ties_${tie}_${mode}
               -DMODE=${mode} -DTHREADS=1
               -DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/data/sl_ties/${tie}.fa
               -DEXPECT=${sha_${mode}}
@@ -377,6 +400,32 @@ add_test(
   COMMAND edist_order_test
   )
 set_tests_properties(edist_order_test_scalar PROPERTIES ENVIRONMENT "KALIGN_SIMD=scalar")
+
+# What Kalign writes: residues, names, formats and --add, through the library
+# (files and arrays) and the command line. tests/python/test_output.py reads
+# the same table of cases.
+add_executable(output_test
+  output_test.c
+  )
+target_link_libraries(output_test tldevel ${PROJECT_NAME}_static)
+
+add_test(
+  NAME kalign_output_test
+  COMMAND output_test $<TARGET_FILE:kalign-bin> ${CMAKE_CURRENT_SOURCE_DIR}/data ${CMAKE_CURRENT_BINARY_DIR}/output_test
+  )
+
+# Another CMake project can use Kalign: find_package after an install, and
+# add_subdirectory. This checks packaging, so the Release build is enough; the
+# consumer is not built with the sanitizer or other flags of other build types.
+if(NOT CMAKE_BUILD_TYPE OR CMAKE_BUILD_TYPE STREQUAL "Release")
+  add_test(
+    NAME kalign_consumer
+    COMMAND ${CMAKE_COMMAND} -DBUILD=${PROJECT_BINARY_DIR} -DSOURCE=${PROJECT_SOURCE_DIR}
+            -DCONFIG=$<CONFIG> -DCC=${CMAKE_C_COMPILER} "-DCFLAGS=${CMAKE_C_FLAGS}"
+            -DWORK=${CMAKE_CURRENT_BINARY_DIR}/consumer
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/consumer/run.cmake
+    )
+endif()
 
 # Fuzz targets: the regression corpus is replayed by every build (see tests/fuzz).
 add_subdirectory(fuzz)

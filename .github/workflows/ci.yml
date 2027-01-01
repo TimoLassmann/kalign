@@ -1,107 +1,55 @@
-name: CMake
+name: CI
 
+# The checks themselves are in tests/ci.sh, which tests/check-local.sh also runs.
+# No path filters: "CI passed" is required on main, so it must always report.
 on:
-  push:
-    branches: [ "main" ]
-    paths:
-      - 'lib/**'
-      - 'src/**'
-      - 'tests/**'
-      - 'CMakeLists.txt'
-      - 'build.zig'
-      - '.github/workflows/cmake.yml'
   pull_request:
-    branches: [ "main" ]
-    paths:
-      - 'lib/**'
-      - 'src/**'
-      - 'tests/**'
-      - 'CMakeLists.txt'
-      - 'build.zig'
-      - '.github/workflows/cmake.yml'
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+# A new push to a pull request cancels the run of the old one. Other runs, also
+# those called from wheels.yml, have a group of their own.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# "bash" (as opposed to the default) sets -e and pipefail.
+defaults:
+  run:
+    shell: bash
 
 jobs:
-  build:
-    name: Build C/C++ on ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-        build_type: [Release, Debug]
-
-    steps:
-    - uses: actions/checkout@v5
-
-    - name: Install dependencies (Ubuntu)
-      if: runner.os == 'Linux'
-      run: |
-        # cmake is preinstalled on the runner; install it only if it is missing.
-        command -v cmake || (sudo apt-get update && sudo apt-get install -y cmake)
-
-    - name: Install dependencies (macOS)
-      if: runner.os == 'macOS'
-      run: |
-        # cmake is preinstalled on macos-latest runners; nothing to do.
-        true
-
-    - name: Configure CMake
-      run: cmake -B ${{github.workspace}}/build -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
-
-    - name: Build
-      run: cmake --build ${{github.workspace}}/build --config ${{ matrix.build_type }} --parallel 2
-
-    - name: Test
-      working-directory: ${{github.workspace}}/build
-      run: ctest -C ${{ matrix.build_type }} --output-on-failure
-
-    - name: Test kalign executable
-      run: |
-        # Create test input
-        echo ">seq1" > test.fasta
-        echo "ATCGATCGATCG" >> test.fasta
-        echo ">seq2" >> test.fasta  
-        echo "ATCGTCGATCG" >> test.fasta
-        echo ">seq3" >> test.fasta
-        echo "ATCGATCATCG" >> test.fasta
-        
-        # Test kalign executable
-        ./build/src/kalign -i test.fasta -o test_output.fasta
-        
-        # Verify output exists and is not empty
-        if [ -f test_output.fasta ] && [ -s test_output.fasta ]; then
-          echo "✓ kalign executable test passed"
-        else
-          echo "✗ kalign executable test failed"
-          exit 1
-        fi
-
-  address-sanitizer:
-    name: Address Sanitizer
+  linux-release:
+    name: Linux Release
     runs-on: ubuntu-latest
-    
     steps:
     - uses: actions/checkout@v5
-    
-    - name: Install dependencies
-      run: |
-        # cmake is preinstalled on the runner; install it only if it is missing.
-        command -v cmake || (sudo apt-get update && sudo apt-get install -y cmake)
-        
-    - name: Configure CMake with ASAN
-      run: cmake -B ${{github.workspace}}/build -DCMAKE_BUILD_TYPE=ASAN
-      
-    - name: Build
-      run: cmake --build ${{github.workspace}}/build --config ASAN --parallel 2
-      
-    - name: Test with ASAN
-      working-directory: ${{github.workspace}}/build
-      run: ctest -C ASAN --output-on-failure
+    - run: tests/ci.sh release
+
+  linux-asan:
+    name: Linux ASAN
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v5
+    - run: tests/ci.sh asan
+
+  macos-release:
+    name: macOS Release
+    runs-on: macos-latest
+    steps:
+    - uses: actions/checkout@v5
+    - run: tests/ci.sh release
+
   # One binary for every x86-64 CPU: build once for the plain x86-64 instruction
   # set, then run it under emulated CPUs without AVX2 (Nehalem, qemu64) and with
   # AVX2 (Haswell, max). The AVX2 kernels are chosen at run time.
   x86-cpu-models:
-    name: x86-64 CPU models (qemu-user)
+    name: x86-64 CPU models
     runs-on: ubuntu-latest
     # The GitHub Ubuntu 26.04 image installs the amd64v3 packages, whose libc
     # needs AVX2-class instructions: there even /bin/true dies under
@@ -110,19 +58,21 @@ jobs:
     container: ubuntu:26.04
     # In a container job the checkout is at /__w/..., but ${{github.workspace}}
     # is the runner's path; $GITHUB_WORKSPACE is the path inside the container.
-    # Steps would run with sh; the scripts below are written for bash.
-    defaults:
-      run:
-        shell: bash -e {0}
-
     steps:
     - uses: actions/checkout@v5
 
     - name: Install dependencies
       run: |
         export DEBIAN_FRONTEND=noninteractive
-        apt-get update
-        apt-get install -y --no-install-recommends gcc g++ make cmake binutils qemu-user
+        # The package mirror is sometimes unreachable for a while: try again.
+        for i in 1 2 3 4 5; do
+          if apt-get update &&
+             apt-get install -y --no-install-recommends gcc g++ make cmake binutils qemu-user; then
+            break
+          fi
+          if [ $i = 5 ]; then exit 1; fi
+          sleep $((i * 30))
+        done
         # the libc must be the plain amd64 build
         qemu-x86_64 -cpu Nehalem /bin/true
 
@@ -164,14 +114,14 @@ jobs:
           done
         done
         # No AVX2 must report "scalar", AVX2 must report "avx2".
-        qemu-x86_64 -cpu Nehalem $TESTS/kalign_simd_test | grep -q 'kalign_simd_name: scalar'
-        qemu-x86_64 -cpu qemu64 $TESTS/kalign_simd_test | grep -q 'kalign_simd_name: scalar'
-        qemu-x86_64 -cpu Haswell $TESTS/kalign_simd_test | grep -q 'kalign_simd_name: avx2'
-        qemu-x86_64 -cpu max $TESTS/kalign_simd_test | grep -q 'kalign_simd_name: avx2'
+        qemu-x86_64 -cpu Nehalem $TESTS/kalign_simd_test | grep 'kalign_simd_name: scalar' > /dev/null
+        qemu-x86_64 -cpu qemu64 $TESTS/kalign_simd_test | grep 'kalign_simd_name: scalar' > /dev/null
+        qemu-x86_64 -cpu Haswell $TESTS/kalign_simd_test | grep 'kalign_simd_name: avx2' > /dev/null
+        qemu-x86_64 -cpu max $TESTS/kalign_simd_test | grep 'kalign_simd_name: avx2' > /dev/null
         # AVX2 without POPCNT (possible with a masked CPUID in a virtual
         # machine): GCC puts popcnt into the AVX2 kernels, so this must be
         # "scalar", and an input that counts bits in the guide tree must run.
-        qemu-x86_64 -cpu Haswell,-popcnt $TESTS/kalign_simd_test | grep -q 'kalign_simd_name: scalar'
+        qemu-x86_64 -cpu Haswell,-popcnt $TESTS/kalign_simd_test | grep 'kalign_simd_name: scalar' > /dev/null
         qemu-x86_64 -cpu Haswell,-popcnt $KALIGN --mode fast -n 1 -i $DATA/BB30014.tfa -o bb3_nopopcnt.fa -f fasta
         qemu-x86_64 -cpu max $KALIGN --mode fast -n 1 -i $DATA/BB30014.tfa -o bb3_max.fa -f fasta
         cmp bb3_max.fa bb3_nopopcnt.fa
@@ -249,3 +199,69 @@ jobs:
           echo "$cpu $got"
           test "$got" = "$GOLDEN"
         done
+
+  python-311-linux:
+    name: Python 3.11 Linux
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v5
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.11'
+    - run: python -m pip install uv==0.14.0
+    - run: tests/ci.sh python 3.11
+
+  python-314-linux:
+    name: Python 3.14 Linux
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v5
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.14'
+    - run: python -m pip install uv==0.14.0
+    - run: tests/ci.sh python 3.14
+
+  python-314-macos:
+    name: Python 3.14 macOS
+    runs-on: macos-latest
+    steps:
+    - uses: actions/checkout@v5
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.14'
+    - run: python -m pip install uv==0.14.0
+    - run: tests/ci.sh python 3.14
+
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v5
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.14'
+    - run: python -m pip install uv==0.14.0
+    - run: tests/ci.sh lint
+
+  # The one check to require on main.
+  passed:
+    name: CI passed
+    if: always()
+    needs:
+      - linux-release
+      - linux-asan
+      - macos-release
+      - x86-cpu-models
+      - python-311-linux
+      - python-314-linux
+      - python-314-macos
+      - lint
+    runs-on: ubuntu-latest
+    steps:
+    - name: Every job succeeded
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+      run: |
+        echo "$NEEDS"
+        jq -e 'length > 0 and all(.[]; .result == "success")' <<< "$NEEDS"

@@ -4,18 +4,19 @@
 #include "msa_struct.h"
 
 #include <string.h>
+#include <strings.h>
 
 #define MSA_SORT_IMPORT
 #include "msa_sort.h"
 
-static int sort_by_len_name(const void *a, const void *b);
+static int sort_by_len_seq(const void *a, const void *b);
 static int sort_by_rank(const void *a, const void *b);
 
-int msa_sort_len_name(struct msa *m)
+int msa_sort_len_seq(struct msa *m)
 {
         ASSERT(m != NULL, "No alignment");
 
-        qsort(m->sequences, m->numseq, sizeof(struct msa_seq*),sort_by_len_name);
+        qsort(m->sequences, m->numseq, sizeof(struct msa_seq*),sort_by_len_seq);
 
         return OK;
 ERROR:
@@ -59,24 +60,23 @@ int msa_shuffle_seq(struct msa *m, struct rng_state* rng)
         return OK;
 }
 
-int sort_by_len_name(const void *a, const void *b)
+/* Longest first. Ties are broken by the residues (case ignored), so that the
+   alignment depends neither on the names nor on the qsort of the platform; the
+   rank (input order) only decides between identical sequences. */
+int sort_by_len_seq(const void *a, const void *b)
 {
-        struct msa_seq* const *one = a;
-        struct msa_seq* const *two = b;
+        const struct msa_seq* one = *(struct msa_seq* const *)a;
+        const struct msa_seq* two = *(struct msa_seq* const *)b;
+        int c;
 
-        if((*one)->len > (*two)->len){
-                return -1;
-        }else if((*one)->len == (*two)->len){
-                int c = strncmp((*one)->name, (*two)->name, MSA_NAME_LEN);
-                if(c < 0){
-                        return -1;
-                }else{
-                        return 1;
-                }
-
-        }else{
-                return 1;
+        if(one->len != two->len){
+                return one->len > two->len ? -1 : 1;
         }
+        c = strncasecmp(one->seq, two->seq, one->len);
+        if(c){
+                return c;
+        }
+        return (one->rank > two->rank) - (one->rank < two->rank);
 }
 
 int sort_by_rank(const void *a, const void *b)

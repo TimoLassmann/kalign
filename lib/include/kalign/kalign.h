@@ -59,6 +59,16 @@ EXTERN int kalign_read_sequences(char* infile, struct msa** msa, int quiet);
 
 EXTERN int kalign_write_msa(struct msa *msa, char *outfile, char *format);
 
+/* Write rows that are already aligned (all of one length, gaps included), as
+ * they are. outfile NULL is standard output; format as for kalign_write_msa:
+ * fasta (fa, afa), msf or clu (clustal, aln), NULL = fasta. FASTA keeps the
+ * whole name; Clustal and MSF keep its first word and make the names unique. */
+EXTERN int kalign_write_aligned(char **aligned, char **names, int numseq,
+                                const char *outfile, const char *format);
+
+/* Returns 0 if format is an output format name of kalign_write_msa. */
+EXTERN int kalign_check_format(const char *format);
+
 /* EXTERN int kalign_msa_to_arr(struct msa *msa, char ***aligned, int *out_aln_len); */
 /* Used to convert sequences read by non-kalign code into the msa struct.. */
 /* EXTERN int kalign_arr_to_msa(char **input_sequences, int *len, int numseq, struct msa **multiple_aln); */
@@ -91,7 +101,12 @@ EXTERN int kalign_consensus_from_poar(struct msa* msa,
                                       const char* poar_path,
                                       int min_support);
 
-/* Add sequences to existing alignment */
+/* Add sequences to an existing alignment: each is aligned to the profile of
+ * the alignment so far, with the settings of the fast mode. No residue is
+ * dropped: a new column is opened where a new sequence has residues that fit
+ * no column, and every other row gets a gap there. Residues of the existing
+ * alignment that shared a column still do. n_threads has no effect: each step
+ * needs the one before it. */
 EXTERN int kalign_add_sequences(struct msa* existing,
                                  struct msa* new_seqs,
                                  int n_threads);

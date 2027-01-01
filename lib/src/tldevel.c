@@ -282,9 +282,39 @@ void tl_clear_error(void)
         tl_first_err[0] = 0;
 }
 
+/* While collecting, warnings of this thread are kept, one per line, instead of
+   being printed: a caller such as the Python package reports them itself. */
+static _Thread_local int tl_collect_warnings = 0;
+static _Thread_local char tl_warning_text[4096];
+
+void tl_warnings_collect(int on)
+{
+        tl_collect_warnings = on;
+        tl_warning_text[0] = 0;
+}
+
+const char* tl_warnings_collected(void)
+{
+        return tl_warning_text;
+}
+
 void warning(const char *location, const char *format, ...)
 {
         va_list argp;
+        if(tl_collect_warnings){
+                const size_t used = strlen(tl_warning_text);
+                const size_t room = sizeof(tl_warning_text) - used;
+                int n;
+                va_start(argp, format);
+                n = vsnprintf(tl_warning_text + used, room, format, argp);
+                va_end(argp);
+                if(n >= 0 && (size_t)n + 1 < room){
+                        strcat(tl_warning_text, "\n");
+                }else{
+                        tl_warning_text[used] = 0;      /* no room: drop this one */
+                }
+                return;
+        }
         va_start(argp, format);
         vwarning(stderr,location, format, argp);
         va_end(argp);

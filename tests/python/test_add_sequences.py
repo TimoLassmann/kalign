@@ -82,25 +82,6 @@ class TestAddSequences:
         os.remove(new_path)
         os.remove(out_path)
 
-    def test_existing_unchanged(self):
-        """Existing sequences must not be modified (content, ignoring line wrapping)."""
-        existing_path, new_path, _ = _make_existing_and_new(TEST_FILE, 1)
-        out_path = tempfile.mktemp(suffix=".fa")
-
-        existing_seqs = _read_fasta(existing_path)
-
-        kalign.add_to_alignment(existing_path, new_path, out_path)
-
-        output_seqs = _read_fasta(out_path)
-
-        for i in range(len(existing_seqs)):
-            assert existing_seqs[i][1] == output_seqs[i][1], \
-                f"Existing sequence {i} was modified!\n  before: {existing_seqs[i][1][:60]}...\n  after:  {output_seqs[i][1][:60]}..."
-
-        os.remove(existing_path)
-        os.remove(new_path)
-        os.remove(out_path)
-
     def test_residue_preservation(self):
         """Added sequences must preserve all residues (no residues lost)."""
         existing_path, new_path, _ = _make_existing_and_new(TEST_FILE, 1)
@@ -121,26 +102,6 @@ class TestAddSequences:
 
         assert added_residues == orig_residues, \
             f"Residue count changed: {orig_residues} -> {added_residues}"
-
-        os.remove(existing_path)
-        os.remove(new_path)
-        os.remove(out_path)
-
-    def test_alignment_length_matches(self):
-        """Output alignment length must match existing alignment length."""
-        existing_path, new_path, _ = _make_existing_and_new(TEST_FILE, 1)
-        out_path = tempfile.mktemp(suffix=".fa")
-
-        existing_seqs = _read_fasta(existing_path)
-        existing_alnlen = len(existing_seqs[0][1])
-
-        kalign.add_to_alignment(existing_path, new_path, out_path)
-
-        output_seqs = _read_fasta(out_path)
-        output_alnlen = len(output_seqs[0][1])
-
-        assert output_alnlen == existing_alnlen, \
-            f"Alignment length changed: {existing_alnlen} -> {output_alnlen}"
 
         os.remove(existing_path)
         os.remove(new_path)

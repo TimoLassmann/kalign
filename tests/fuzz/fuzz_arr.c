@@ -8,6 +8,7 @@
 #include "kalign/kalign.h"
 #include "msa_struct.h"
 #include "msa_op.h"
+#include "fuzz_check.h"
 
 int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
 {
@@ -51,7 +52,9 @@ int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
 
         if(kalign_arr_to_msa(seq, len, n, &msa) == 0 && msa){
                 msa->quiet = 1;
+                struct residues before = get_residues(msa);
                 if(kalign_align_mode(msa, mode, seq_type, 1) == 0){
+                        check_rows(msa, &before);
                         if(kalign_msa_to_arr(msa, &out, &out_len) == 0 && out){
                                 for(int i = 0; i < msa->numseq; i++){
                                         free(out[i]);
@@ -59,6 +62,7 @@ int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
                                 free(out);
                         }
                 }
+                free_residues(&before);
         }
         kalign_free_msa(msa);
         for(int i = 0; i < n; i++){

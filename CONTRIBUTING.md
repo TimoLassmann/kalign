@@ -187,12 +187,24 @@ Examples:
 
 ### Running Tests
 
+Before you push, run all checks (from the repository root; needs CMake, uv and, for the Linux part, podman):
+
 ```bash
-# C/C++ tests
+tests/check-local.sh
+```
+
+It says "Safe to push" only if every step ran and passed and everything is committed. Without podman, or with `--quick`, the Linux steps are "NOT VERIFIED". GitHub runs the same steps (`tests/ci.sh`), and a pull request is ready when the `CI passed` check is green.
+
+While you work, single steps or tests are quicker:
+
+```bash
+tests/ci.sh release        # also: lint, asan, python 3.14
+
+# C/C++ tests in your own build directory
 cd build
 ctest
 
-# Python tests (from the repository root)
+# Python tests (from the repository root, after `uv pip install -e .`)
 uv run pytest tests/python/ -v
 ```
 

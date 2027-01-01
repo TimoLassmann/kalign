@@ -60,7 +60,7 @@ set(o "${OUT}/o.fa")
 set(base -i "${prot}" -o "${o}" -n 1 -q)
 
 # 1. fast-only options with accurate / recall
-set(fast_only "--gpo|5" "--gpe|1" "--tgpe|1" "--vsm-mode|1" "--vsm-kappa|0.5" "--vsm-dzero|0.5" "--guide-dist|0")
+set(fast_only "--gpo|5" "--gpe|1" "--tgpe|1" "--vsm-mode|1" "--vsm-kappa|0.5" "--vsm-dzero|0.5")
 foreach(mode accurate recall)
   foreach(opt IN LISTS fast_only)
     string(REPLACE "|" ";" optl "${opt}")
@@ -71,7 +71,8 @@ foreach(mode accurate recall)
 endforeach()
 
 # 2. accurate-only options with fast / default / no mode
-set(acc_only "--fill-in|1" "--fill-anchor-frac|0.5" "--fill-support|2")
+set(acc_only "--fill-in|1" "--fill-anchor-frac|0.5" "--confidence-threshold|0.5" "--confidence-style|remove"
+    "--confidence-output|${OUT}/conf.txt")
 foreach(opt IN LISTS acc_only)
   string(REPLACE "|" ";" optl "${opt}")
   list(GET optl 0 name)
@@ -85,8 +86,7 @@ endforeach()
 set(bad_numbers
   "--gpo|abc" "--gpo|-5" "--gpo|1x" "--gpo|nan" "--gpo|inf"
   "--gpe|abc" "--gpe|-1" "--tgpe|-0.5"
-  "--vsm-kappa|-1" "--vsm-kappa|x" "--vsm-dzero|-1" "--vsm-dzero|1.5z"
-  "--guide-dist|1abc" "--guide-dist|2" "--guide-dist|-1"
+  "--vsm-kappa|-1" "--vsm-kappa|1.5" "--vsm-kappa|x" "--vsm-dzero|-1" "--vsm-dzero|1.5z"
   "-n|abc" "-n|0" "-n|-2" "-n|1.5" "-n|2x"
   "--confidence-threshold|abc" "--confidence-threshold|1.5" "--confidence-threshold|-0.1"
   "--confidence-style|remov" "--confidence-style|Lowercase")
@@ -96,8 +96,12 @@ foreach(bn IN LISTS bad_numbers)
   list(GET f 1 value)
   expect_error("${name}.*'${value}'" -i "${prot}" -o "${o}" -q ${name} "${value}")
 endforeach()
-expect_error("--fill-support must be an integer >= 1, got '0'" ${base} --mode accurate --fill-support 0)
-expect_error("--fill-support must be an integer >= 1, got 'x'" ${base} --mode accurate --fill-support x)
+# an option that would have no effect is an error
+expect_error("--vsm-kappa needs --vsm-mode 1" ${base} --vsm-kappa 0.5)
+expect_error("--vsm-dzero needs --vsm-mode 1" ${base} --vsm-mode 0 --vsm-dzero 0.5)
+expect_error("--fill-anchor-frac needs --fill-in 1 or --fill-in 2" ${base} --mode accurate --fill-anchor-frac 0.5)
+expect_error("--fill-anchor-frac needs --fill-in 1 or --fill-in 2" ${base} --mode accurate --fill-in 3 --fill-anchor-frac 0.5)
+expect_error("--confidence-style needs --confidence-threshold" ${base} --mode accurate --confidence-style remove)
 expect_error("Unknown mode: 'bogus'" ${base} --mode bogus)
 
 # 4. no input
@@ -115,7 +119,7 @@ foreach(fmt bleah safari fastafoo msfx clux faa)
   expect_error("Format ${fmt} not recognized" ${base} -f "${fmt}")
 endforeach()
 # Names are matched case-insensitively.
-foreach(fmt fasta fa afa msf clu clustal FASTA Fa MSF Clu CLUSTAL)
+foreach(fmt fasta fa afa msf clu clustal aln FASTA Fa MSF Clu CLUSTAL)
   expect_ok(${base} -f ${fmt})
 endforeach()
 
@@ -124,7 +128,7 @@ run_kalign(rc msg -i "${prot}" -o "${OUT}/base.fa" -n 1 -q)
 file(WRITE "${OUT}/new.fa" ">added_one\nMKTAYIAKQRQISFVKSHFSRQ\n")
 set(add_base --add "${OUT}/new.fa" --existing "${OUT}/base.fa" -o "${OUT}/added.fa" -n 1 -q)
 set(add_conflicts "--mode|fast" "--mode|accurate" "--gpo|5" "--gpe|1" "--tgpe|1" "--vsm-mode|1"
-    "--vsm-kappa|0.5" "--vsm-dzero|0.5" "--guide-dist|0" "--fill-in|1" "--fill-anchor-frac|0.5" "--fill-support|2")
+    "--vsm-kappa|0.5" "--vsm-dzero|0.5" ${acc_only})
 foreach(opt IN LISTS add_conflicts)
   string(REPLACE "|" ";" optl "${opt}")
   list(GET optl 0 name)
@@ -132,30 +136,56 @@ foreach(opt IN LISTS add_conflicts)
                ${add_base} ${optl})
 endforeach()
 expect_ok(${add_base})
+expect_error("cannot be used with --add: give the alignment with --existing" ${add_base} -i "${prot}")
+expect_error("cannot be used with --add: give the alignment with --existing" ${add_base} "${prot}")
+
+# several input files: listed, not as a second -i; --type decides when they look different
+file(WRITE "${OUT}/dna_like.fa" ">g1\nGATTACAGATTACA\n>g2\nGATTACAGATACA\n")
+expect_error("was given twice" -i "${prot}" -i "${OUT}/new.fa" -o "${o}" -q)
+expect_error("different sequence types" "${prot}" "${OUT}/dna_like.fa" -o "${o}" -q)
+expect_ok("${prot}" "${OUT}/dna_like.fa" -o "${o}" -q --type protein)
+file(STRINGS "${o}" hdr REGEX "^>")
+list(LENGTH hdr nh)
+if(NOT nh EQUAL 6)
+  fail("two input files of 4 and 2 sequences: ${nh} written")
+endif()
 expect_error("Both --add and --existing must be specified together" --add "${OUT}/new.fa" -o "${o}" -q)
 
 # 7. valid commands, fast and accurate
 foreach(dataset "${prot}" "${dna}")
   expect_ok(-i "${dataset}" -o "${o}" -n 1 -q)
   expect_ok(-i "${dataset}" -o "${o}" -n 1 -q --mode fast --gpo 8 --gpe 1.5 --tgpe 0.5)
-  expect_ok(-i "${dataset}" -o "${o}" -n 1 -q --mode default --vsm-mode 1 --vsm-kappa 0.5 --vsm-dzero 0.5 --guide-dist 0)
+  expect_ok(-i "${dataset}" -o "${o}" -n 1 -q --mode default --vsm-mode 1 --vsm-kappa 0.5 --vsm-dzero 0.5)
   expect_ok(-i "${dataset}" -o "${o}" -n 1 -q --mode accurate)
-  expect_ok(-i "${dataset}" -o "${o}" -n 1 -q --mode recall --fill-in 1 --fill-anchor-frac 0.5 --fill-support 2)
+  expect_ok(-i "${dataset}" -o "${o}" -n 1 -q --mode recall --fill-in 1 --fill-anchor-frac 0.5)
   expect_ok(-i "${dataset}" -o "${o}" -n 1 -q --mode accurate --confidence-threshold 0.5 --confidence-style remove)
 endforeach()
-# confidence options with fast: allowed, warns
-run_kalign(rc msg -i "${prot}" -o "${o}" -n 1 --mode fast --confidence-threshold 0.5)
-if(NOT rc EQUAL 0 OR NOT msg MATCHES "confidence needs --mode accurate")
-  fail("--confidence-threshold with fast: exit ${rc}, expected success with a warning\n${msg}")
-else()
-  message(STATUS "ok   confidence options with fast warn")
-endif()
-
+# every option changes the alignment of these inputs (compared with the options before the '|')
+foreach(c "|--gpo;2" "|--gpe;3" "|--tgpe;0" "|--vsm-mode;1" "--vsm-mode;1|--vsm-kappa;0.1" "--vsm-mode;1|--vsm-dzero;0.1"
+        "--mode;accurate|--fill-in;1" "--mode;accurate|--fill-in;2" "--mode;accurate|--fill-in;3"
+        "--mode;accurate;--fill-in;1|--fill-anchor-frac;0.9"
+        "--mode;accurate|--confidence-threshold;0.9" "--mode;accurate;--confidence-threshold;0.9|--confidence-style;remove")
+  string(FIND "${c}" "|" p)
+  string(SUBSTRING "${c}" 0 ${p} before)
+  math(EXPR p "${p} + 1")
+  string(SUBSTRING "${c}" ${p} -1 opt)
+  set(input "${DATA}/BB40023.tfa")
+  if(before MATCHES "accurate")
+    set(input "${DATA}/sl_ties/t1.fa")
+  endif()
+  run_kalign(rc1 msg1 -i "${input}" -o "${OUT}/act1.fa" -q ${before})
+  run_kalign(rc2 msg2 -i "${input}" -o "${OUT}/act2.fa" -q ${before} ${opt})
+  file(SHA256 "${OUT}/act1.fa" h1)
+  file(SHA256 "${OUT}/act2.fa" h2)
+  if(NOT rc1 EQUAL 0 OR NOT rc2 EQUAL 0 OR h1 STREQUAL h2)
+    fail("[${opt}] does not change the alignment (after '${before}'; exit ${rc1}, ${rc2})\n${msg1}${msg2}")
+  else()
+    message(STATUS "ok   [${opt}] acts")
+  endif()
+endforeach()
 # mixed-case mode names follow the same rules
 expect_error("--gpo cannot be used with --mode accurate" ${base} --mode ACCURATE --gpo 5)
 expect_error("--fill-in cannot be used with --mode fast" ${base} --mode Fast --fill-in 1)
-# confidence-style alone with fast: allowed
-expect_ok(${base} --mode fast --confidence-style remove)
 # protein input from stdin
 execute_process(COMMAND "${KALIGN}" -i - -o "${o}" -n 1 -q
                 INPUT_FILE "${prot}" RESULT_VARIABLE rc OUTPUT_VARIABLE so ERROR_VARIABLE se)

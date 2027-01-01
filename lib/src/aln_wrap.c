@@ -145,12 +145,12 @@ int kalign_single_run(struct msa *msa,
         RUN(sl_opts_resolve(&msa->tree, cfg));
 
         /* Input check (also sets ranks) */
-        RUN(kalign_essential_input_check(msa, 0));
+        RUN(kalign_essential_input_check(msa));
 
         if(msa->aligned != ALN_STATUS_UNALIGNED){
                 RUN(dealign_msa(msa));
         }
-        RUN(msa_sort_len_name(msa));
+        RUN(msa_sort_len_seq(msa));
 
         /* Convert to reduced alphabet for tree building */
         if(msa->biotype == ALN_BIOTYPE_DNA){
@@ -519,6 +519,10 @@ int kalign_align_full(struct msa* msa,
                 }
         }
 
+        if(msa->mixed_types){
+                ERROR_MSG("The input files look like different sequence types (protein and DNA/RNA). "
+                          "Set the type with --type (kalign_set_seq_type in C) to align them together.");
+        }
         RUN(msa_report_foreign_chars(msa, msa->biotype));
 
         /* n_threads is the total number of threads that run tasks.
@@ -695,6 +699,7 @@ int kalign_set_seq_type(struct msa *msa, int seq_type, int *overridden)
                 *overridden = 1;
         }
         msa->biotype = want;
+        msa->mixed_types = 0;
         return 0;
 }
 

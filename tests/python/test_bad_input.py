@@ -72,12 +72,12 @@ def test_bad_file_raises_with_reason(bad_files, name, message, mode):
 
 
 @pytest.mark.parametrize("mode", ["fast", "accurate"])
-def test_empty_sequence_in_file_is_dropped(bad_files, mode):
+def test_empty_sequence_in_file_raises(bad_files, mode):
     rc, out = run_case(
         f"kalign.align_from_file({bad_files['empty_seq']!r}, mode={mode!r}).sequences"
     )
     assert rc == 0, f"interpreter crashed (status {rc})"
-    assert out == "RETURNED 2", out
+    assert out.startswith("RAISED") and "Sequence 1 (a) contains no residues" in out
 
 
 def test_file_to_file_bad_input_raises(bad_files, tmp_path):
@@ -102,7 +102,7 @@ def test_non_ascii_sequence_raises(mode):
         f"kalign.align(['ACGT\\u00c4CGT', 'ACGTACGT', 'ACGTTT'], mode={mode!r})"
     )
     assert rc == 0, f"interpreter crashed (status {rc})"
-    assert out.startswith("RAISED RuntimeError") and "non-ASCII" in out, out
+    assert out.startswith("RAISED ValueError") and "non-ASCII" in out, out
 
 
 # Input that once crashed Kalign (segmentation fault or memory corruption);
@@ -183,7 +183,7 @@ def test_sequence_without_residues_raises(seqs, mode):
     "existing, add, expect",
     [
         ("existing_gapless", "add_ok", "RETURNED"),
-        ("ok", "add_header_only", "has no residues"),
+        ("ok", "add_header_only", "contains no residues"),
     ],
 )
 def test_add_to_alignment_edge_cases(odd_files, existing, add, expect):

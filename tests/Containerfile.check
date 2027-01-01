@@ -1,0 +1,11 @@
+# Linux side of tests/check-local.sh. It builds this once and keeps it; the
+# source tree is copied in at run time.
+FROM docker.io/library/ubuntu:26.04
+
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends gcc g++ make cmake ca-certificates && \
+    rm -rf /var/lib/apt/lists/*
+
+COPY --from=ghcr.io/astral-sh/uv:0.14.0 /uv /usr/local/bin/uv
+ENV UV_PYTHON_INSTALL_DIR=/opt/python UV_LINK_MODE=copy
+RUN uv python install 3.11

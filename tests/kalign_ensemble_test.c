@@ -1,15 +1,18 @@
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "kalign/kalign.h"
 #include "msa_struct.h"
+#include "msa_op.h"
 
 static int test_ensemble_confidence(const char *input_file);
 static int test_poar_round_trip(const char *input_file);
 static int test_min_support(const char *input_file);
 static int test_residue_order(const char *input_file);
 static int test_fill_in(const char *input_file);
+static int test_known_confidence(void);
 
 int main(int argc, char *argv[])
 {
@@ -58,6 +61,14 @@ int main(int argc, char *argv[])
 
         fprintf(stdout, "Test 5: consensus fill-in keeps anchors and residues\n");
         if(test_fill_in(input_file) != 0){
+                fprintf(stdout, "  FAIL\n\n");
+                ret = EXIT_FAILURE;
+        }else{
+                fprintf(stdout, "  PASS\n\n");
+        }
+
+        fprintf(stdout, "Test 6: confidence of a known alignment\n");
+        if(test_known_confidence() != 0){
                 fprintf(stdout, "  FAIL\n\n");
                 ret = EXIT_FAILURE;
         }else{
@@ -524,4 +535,57 @@ done:
         if(off) kalign_free_msa(off);
         if(orig) kalign_free_msa(orig);
         return ret;
+}
+
+/* Test 6: known values. The third sequence is the other two with WWWW
+   inserted, so every run gives the same alignment: a residue pair is supported
+   by all runs (confidence 1) and a residue alone in its column has no pair
+   (confidence 0). Gaps are 0. A column is the mean over its residues. */
+static int test_known_confidence(void)
+{
+        char *seqs[3] = {"MKTAYIAKQRQISFVKSHFSRQ",
+                         "MKTAYIAKQRQISFVKSHFSRQ",
+                         "MKTAYIAKQRQWWWWISFVKSHFSRQ"};
+        int len[3] = {22, 22, 26};
+        struct msa *msa = NULL;
+        struct kalign_run_config runs[3];
+        struct kalign_ensemble_config ens;
+        int lone = 0;
+        int bad = 0;
+
+        make_ensemble_runs(runs, 3, &ens, 2);
+        if(kalign_arr_to_msa(seqs, len, 3, &msa) != 0 ||
+           kalign_align_full(msa, runs, 3, &ens, 1) != 0 ||
+           msa->col_confidence == NULL || msa->alnlen != 26){
+                fprintf(stderr, "  ERROR: alignment failed or is not 26 columns wide\n");
+                kalign_free_msa(msa);
+                return -1;
+        }
+        for(int c = 0; c < msa->alnlen; c++){
+                int n = 0;
+                for(int i = 0; i < 3; i++){
+                        n += msa->sequences[i]->seq[c] != '-';
+                }
+                const float want = n > 1 ? 1.0f : 0.0f;
+                lone += n == 1;
+                if(fabsf(msa->col_confidence[c] - want) > 1e-6f){
+                        fprintf(stderr, "  ERROR: col_confidence[%d] = %f, expected %f\n",
+                                c, msa->col_confidence[c], want);
+                        bad++;
+                }
+                for(int i = 0; i < 3; i++){
+                        const float r = msa->sequences[i]->seq[c] != '-' ? want : 0.0f;
+                        if(fabsf(msa->sequences[i]->confidence[c] - r) > 1e-6f){
+                                fprintf(stderr, "  ERROR: confidence of row %d, column %d = %f, expected %f\n",
+                                        i, c, msa->sequences[i]->confidence[c], r);
+                                bad++;
+                        }
+                }
+        }
+        kalign_free_msa(msa);
+        if(lone != 4){
+                fprintf(stderr, "  ERROR: %d columns with one residue, expected 4\n", lone);
+                return -1;
+        }
+        return bad ? -1 : 0;
 }

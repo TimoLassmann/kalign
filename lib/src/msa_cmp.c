@@ -27,9 +27,28 @@ struct detailed_pair_stats {
         int64_t common_all;    /* all matches → for precision */
 };
 
+/* Length of the first word of a name: all that Clustal and MSF files keep, so
+   an alignment compares equal to itself after a change of format. */
+static int name_word_len(const char* name)
+{
+        int l = 0;
+        while(l < MSA_NAME_LEN-1 && name[l] && !isspace((unsigned char)name[l]) && !iscntrl((unsigned char)name[l])){
+                l++;
+        }
+        return l;
+}
+
+static int cmp_name_word(const char* a, const char* b)
+{
+        const int la = name_word_len(a);
+        const int lb = name_word_len(b);
+        const int c = memcmp(a, b, la < lb ? la : lb);
+        return c ? c : la - lb;
+}
+
 /* Sort key for robust sequence matching in MSA comparison.
-   Key = name + '\0' + ungapped_sequence, so sequences are sorted first
-   by name, then by biological content. This guarantees identical ordering
+   Key = first word of the name + '\0' + ungapped_sequence, so sequences are
+   sorted first by name, then by biological content. This guarantees identical ordering
    of ref and test MSAs regardless of gap patterns or duplicate names. */
 struct cmp_sort_entry {
         struct msa_seq* seq;
@@ -64,7 +83,7 @@ static int sort_msa_for_comparison(struct msa* msa)
                 entries[i]->key = NULL;
 
                 /* Compute key length: name_len + 1 (separator) + ungapped_len */
-                int name_len = strnlen(msa->sequences[i]->name, MSA_NAME_LEN);
+                int name_len = name_word_len(msa->sequences[i]->name);
                 int seq_len = 0;
                 /* Count ungapped characters — works whether seq has gaps or not */
                 int scan_len = (msa->alnlen > 0) ? msa->alnlen : msa->sequences[i]->len;
@@ -142,8 +161,8 @@ static int same_residues(const char* a, int len_a, const char* b, int len_b)
 
 /* Match every reference sequence to one test sequence, after both MSAs went through
    sort_msa_for_comparison.  A match has the same name and the same residues (case and gaps
-   ignored); among test sequences with the same name, the first unused one in sorted order is
-   taken, so identical inputs pair exactly as before (position i with position i).
+   ignored). Full names are matched first; what is left is matched on the first word of the
+   name. Among equal candidates the first unused one in sorted order is taken.
    On success the test MSA is reordered so that t->sequences[i] is the match of
    r->sequences[i] for i < r->numseq; test sequences not in the reference are moved behind
    them and take no part in the comparison (the test may hold more sequences than the
@@ -164,36 +183,44 @@ static int match_test_to_reference(struct msa* r, struct msa* t)
                 used[j] = 0;
         }
         for(int i = 0; i < r->numseq; i++){
-                struct msa_seq* rs = r->sequences[i];
-                int lo = 0;
-                int hi = t->numseq;
-                int found = -1;
-                int same_name = 0;
-                /* first test sequence whose name is >= the reference name (test is sorted by name first) */
-                while(lo < hi){
-                        int mid = lo + (hi - lo) / 2;
-                        if(strncmp(t->sequences[mid]->name, rs->name, MSA_NAME_LEN) < 0){
-                                lo = mid + 1;
-                        }else{
-                                hi = mid;
-                        }
-                }
-                for(int j = lo; j < t->numseq && strncmp(t->sequences[j]->name, rs->name, MSA_NAME_LEN) == 0; j++){
-                        same_name = 1;
-                        if(!used[j] && same_residues(rs->seq, r->alnlen, t->sequences[j]->seq, t->alnlen)){
-                                found = j;
-                                break;
-                        }
-                }
-                if(found < 0){
-                        if(same_name){
-                                ERROR_MSG("Reference sequence %s: the test sequence(s) with this name have different residues", rs->name);
-                        }
-                        ERROR_MSG("Reference sequence %s is not in the test alignment", rs->name);
-                }
-                used[found] = 1;
-                order[n++] = t->sequences[found];
+                order[i] = NULL;
         }
+        for(int pass = 0; pass < 2; pass++){
+                for(int i = 0; i < r->numseq; i++){
+                        struct msa_seq* rs = r->sequences[i];
+                        int lo = 0;
+                        int hi = t->numseq;
+                        int same_name = 0;
+                        if(order[i]){
+                                continue;
+                        }
+                        /* first test sequence whose name is >= the reference name (test is sorted by name first) */
+                        while(lo < hi){
+                                int mid = lo + (hi - lo) / 2;
+                                if(cmp_name_word(t->sequences[mid]->name, rs->name) < 0){
+                                        lo = mid + 1;
+                                }else{
+                                        hi = mid;
+                                }
+                        }
+                        for(int j = lo; j < t->numseq && cmp_name_word(t->sequences[j]->name, rs->name) == 0; j++){
+                                same_name = 1;
+                                if(!used[j] && (pass || strcmp(t->sequences[j]->name, rs->name) == 0) &&
+                                   same_residues(rs->seq, r->alnlen, t->sequences[j]->seq, t->alnlen)){
+                                        order[i] = t->sequences[j];
+                                        used[j] = 1;
+                                        break;
+                                }
+                        }
+                        if(pass && !order[i]){
+                                if(same_name){
+                                        ERROR_MSG("Reference sequence %s: the test sequence(s) with this name have different residues", rs->name);
+                                }
+                                ERROR_MSG("Reference sequence %s is not in the test alignment", rs->name);
+                        }
+                }
+        }
+        n = r->numseq;
         for(int j = 0; j < t->numseq; j++){
                 if(!used[j]){
                         order[n++] = t->sequences[j];
@@ -228,20 +255,8 @@ int kalign_msa_compare(struct msa *r, struct msa *t,  float *score)
 
 
 
-        if(r->aligned == ALN_STATUS_ALIGNED){
-                RUN(finalise_alignment(r));
-        }
-
-        if(t->aligned == ALN_STATUS_ALIGNED){
-                RUN(finalise_alignment(t));
-        }
-
-        if(r->alnlen == 0 && r->numseq > 0){
-                r->alnlen = r->sequences[0]->len;
-        }
-        if(t->alnlen == 0 && t->numseq > 0){
-                t->alnlen = t->sequences[0]->len;
-        }
+        RUN(finalise_input_alignment(r, "reference"));
+        RUN(finalise_input_alignment(t, "test"));
 
         RUN(sort_msa_for_comparison(r));
         RUN(sort_msa_for_comparison(t));
@@ -602,24 +617,8 @@ int kalign_msa_compare_detailed(struct msa *r, struct msa *t,
         ASSERT(t != NULL, "No test alignment");
         ASSERT(out != NULL, "No output struct");
 
-        if(r->aligned == ALN_STATUS_ALIGNED){
-                RUN(finalise_alignment(r));
-        }
-        if(t->aligned == ALN_STATUS_ALIGNED){
-                RUN(finalise_alignment(t));
-        }
-
-        /* Handle references read from file that had no gaps:
-           detect_aligned() sets ALN_STATUS_UNKNOWN when all sequences are
-           the same length with no gap characters. In that case alnlen is
-           still 0 but the sequences are stored verbatim in seq and the
-           alignment length equals the sequence length. */
-        if(r->alnlen == 0 && r->numseq > 0){
-                r->alnlen = r->sequences[0]->len;
-        }
-        if(t->alnlen == 0 && t->numseq > 0){
-                t->alnlen = t->sequences[0]->len;
-        }
+        RUN(finalise_input_alignment(r, "reference"));
+        RUN(finalise_input_alignment(t, "test"));
 
         RUN(sort_msa_for_comparison(r));
         RUN(sort_msa_for_comparison(t));
@@ -662,19 +661,8 @@ int kalign_msa_compare_with_mask(struct msa *r, struct msa *t,
         ASSERT(scored_cols != NULL, "No column mask");
         ASSERT(out != NULL, "No output struct");
 
-        if(r->aligned == ALN_STATUS_ALIGNED){
-                RUN(finalise_alignment(r));
-        }
-        if(t->aligned == ALN_STATUS_ALIGNED){
-                RUN(finalise_alignment(t));
-        }
-
-        if(r->alnlen == 0 && r->numseq > 0){
-                r->alnlen = r->sequences[0]->len;
-        }
-        if(t->alnlen == 0 && t->numseq > 0){
-                t->alnlen = t->sequences[0]->len;
-        }
+        RUN(finalise_input_alignment(r, "reference"));
+        RUN(finalise_input_alignment(t, "test"));
 
         RUN(sort_msa_for_comparison(r));
         RUN(sort_msa_for_comparison(t));

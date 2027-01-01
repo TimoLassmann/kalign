@@ -58,8 +58,8 @@ RUN mkdir cbuild && cd cbuild && \
     make -j"$(nproc)" && \
     cp src/kalign /usr/local/bin/kalign
 
-# Install Python package with benchmark dependencies
-RUN uv pip install --no-cache -e ".[benchmark]"
+# Install the Python package; the benchmark tools import nothing else
+RUN uv pip install --no-cache -e .
 
 # ---------- Verify all tools ----------
 RUN kalign --version && clustalo --version && mafft --version && muscle -version

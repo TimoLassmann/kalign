@@ -1,0 +1,18 @@
+# One rule for sequence characters, whatever the way in. Read by
+# tests/output_test.c (library: file and arrays; command line) and by
+# tests/python/test_output.py (list, file, kalign-py).
+# TAB-separated: name, sequences (comma-separated; \t \r \v \f \xHH are escapes),
+# expected residues (comma-separated) or ERROR, text of the warning or error (- = none).
+plain	MKTAYIAKQR,MKTAYIKQR,MKTWYIAKQR	MKTAYIAKQR,MKTAYIKQR,MKTWYIAKQR	-
+case is kept	MKTayIAKQR,MKTAYIkqr	MKTayIAKQR,MKTAYIkqr	-
+all gap characters	MK-T.AY_IA~KQR,MKTAYIKQR	MKTAYIAKQR,MKTAYIKQR	-
+white space	MKT AYI\tAKQ\vR\f,MKTAYIKQR\r	MKTAYIAKQR,MKTAYIKQR	-
+stop character	MKTAYIAKQR*,MKTAYIKQR	MKTAYIAKQR,MKTAYIKQR	Removed 1 character that is neither a residue nor a gap: '*' x1.
+digits	10 MKTAYIAKQR 20,MKTAYIKQR	MKTAYIAKQR,MKTAYIKQR	'0' x2, '1' x1, '2' x1.
+other punctuation	MKT?AYI/AKQR,MKTAYIKQR	MKTAYIAKQR,MKTAYIKQR	'/' x1, '?' x1.
+nucleotides	ACGTNACGTRY,ACGTACGT	ACGTNACGTRY,ACGTACGT	-
+empty	MKTAYIAKQR,,MKTAYIKQR	ERROR	contains no residues
+only gaps	MKTAYIAKQR,---,MKTAYIKQR	ERROR	contains no residues
+only stop	MKTAYIAKQR,*,MKTAYIKQR	ERROR	contains no residues
+control character	MKTAY\x01IAKQR,MKTAYIKQR	ERROR	control character (byte 0x01
+non-ASCII	MKTAY\xc3\x84IAKQR,MKTAYIKQR	ERROR	byte 0xc3

@@ -10,6 +10,14 @@ from typing import Dict, List, Optional
 
 import numpy as np
 
+# The gap characters Kalign accepts in an input alignment (msa_add_char in C)
+_GAPS = "-._~"
+
+
+def _is_gap(arr: np.ndarray) -> np.ndarray:
+    """True where the character array holds a gap."""
+    return np.isin(arr, list(_GAPS))
+
 
 def to_array(alignment: List[str]) -> np.ndarray:
     """
@@ -77,19 +85,20 @@ def alignment_stats(alignment: List[str]) -> Dict[str, float]:
         raise ValueError("Empty alignment provided")
 
     # Convert to array for easier analysis
-    arr = to_array(alignment)
+    # Upper and lower case are the same residue
+    arr = np.char.upper(to_array(alignment))
+    gaps = _is_gap(arr)
     n_sequences, length = arr.shape
 
     # Calculate gap fraction
-    n_gaps = np.sum(arr == "-")
+    n_gaps = np.sum(gaps)
     gap_fraction = n_gaps / (n_sequences * length)
 
     # Calculate conservation (fully conserved positions)
     conserved_positions = 0
     for col in range(length):
-        column = arr[:, col]
         # Remove gaps for conservation calculation
-        non_gap = column[column != "-"]
+        non_gap = arr[~gaps[:, col], col]
         if len(non_gap) > 0 and len(set(non_gap)) == 1:
             conserved_positions += 1
 
@@ -103,7 +112,7 @@ def alignment_stats(alignment: List[str]) -> Dict[str, float]:
         for j in range(i + 1, n_sequences):
             seq1, seq2 = arr[i], arr[j]
             # Only compare non-gap positions
-            valid_positions = (seq1 != "-") & (seq2 != "-")
+            valid_positions = ~gaps[i] & ~gaps[j]
             if np.sum(valid_positions) > 0:
                 matches = np.sum(seq1[valid_positions] == seq2[valid_positions])
                 total_matches += matches
@@ -136,7 +145,8 @@ def consensus_sequence(alignment: List[str], threshold: float = 0.5) -> str:
     -------
     str
         Consensus sequence. Positions where no character meets the threshold
-        are represented as 'N' (nucleotides) or 'X' (amino acids).
+        are represented as 'N' (nucleotides) or 'X' (amino acids). Upper and
+        lower case are counted together; the more frequent form is written.
 
     Examples
     --------
@@ -153,30 +163,31 @@ def consensus_sequence(alignment: List[str], threshold: float = 0.5) -> str:
         raise ValueError("Threshold must be between 0 and 1")
 
     arr = to_array(alignment)
+    gaps = _is_gap(arr)
     n_sequences, length = arr.shape
     consensus = []
 
     # Detect sequence type (crude heuristic)
-    all_chars = set("".join(alignment).upper().replace("-", ""))
+    all_chars = set("".join(alignment).upper()) - set(_GAPS)
     is_nucleotide = all_chars.issubset(set("ATCGUN"))
     ambiguous_char = "N" if is_nucleotide else "X"
 
     for col in range(length):
-        column = arr[:, col]
         # Remove gaps for consensus calculation
-        non_gap = column[column != "-"]
+        non_gap = arr[~gaps[:, col], col]
 
         if len(non_gap) == 0:
             consensus.append("-")
             continue
 
         # Count character frequencies
-        char_counts = Counter(non_gap)
-        most_common_char, count = char_counts.most_common(1)[0]
+        char_counts = Counter(char.upper() for char in non_gap)
+        residue, count = char_counts.most_common(1)[0]
 
         # Check if most common character meets threshold
         if count / len(non_gap) >= threshold:
-            consensus.append(most_common_char)
+            forms = Counter(char for char in non_gap if char.upper() == residue)
+            consensus.append(forms.most_common(1)[0][0])
         else:
             consensus.append(ambiguous_char)
 
@@ -214,13 +225,13 @@ def remove_gap_columns(alignment: List[str], threshold: float = 1.0) -> List[str
         raise ValueError("Threshold must be between 0 and 1")
 
     arr = to_array(alignment)
+    gaps = _is_gap(arr)
     n_sequences, length = arr.shape
 
     # Identify columns to keep
     keep_columns = []
     for col in range(length):
-        column = arr[:, col]
-        gap_fraction = np.sum(column == "-") / n_sequences
+        gap_fraction = np.sum(gaps[:, col]) / n_sequences
         if gap_fraction < threshold:
             keep_columns.append(col)
 
@@ -256,7 +267,9 @@ def pairwise_identity_matrix(alignment: List[str]) -> np.ndarray:
     if not alignment:
         raise ValueError("Empty alignment provided")
 
-    arr = to_array(alignment)
+    # Upper and lower case are the same residue
+    arr = np.char.upper(to_array(alignment))
+    gaps = _is_gap(arr)
     n_sequences = arr.shape[0]
     identity_matrix = np.zeros((n_sequences, n_sequences))
 
@@ -266,7 +279,7 @@ def pairwise_identity_matrix(alignment: List[str]) -> np.ndarray:
         for j in range(i + 1, n_sequences):
             seq1, seq2 = arr[i], arr[j]
             # Only compare non-gap positions in both sequences
-            valid_positions = (seq1 != "-") & (seq2 != "-")
+            valid_positions = ~gaps[i] & ~gaps[j]
 
             if np.sum(valid_positions) > 0:
                 matches = np.sum(seq1[valid_positions] == seq2[valid_positions])

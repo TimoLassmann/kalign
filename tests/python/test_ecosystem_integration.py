@@ -194,11 +194,9 @@ class TestIOModule:
         assert hasattr(kalign.io, "write_stockholm")
         assert hasattr(kalign.io, "write_phylip")
 
-    def test_io_functions_require_biopython(self):
-        """Test that I/O functions require Biopython and fail gracefully."""
-        with patch.dict("sys.modules", {"Bio": None, "Bio.SeqIO": None}):
-            with pytest.raises(ImportError, match="Biopython required"):
-                kalign.io.read_fasta("test.fasta")
+    def test_missing_file(self):
+        with pytest.raises(FileNotFoundError):
+            kalign.io.read_fasta("test.fasta")
 
 
 class TestUtilsModule:
@@ -267,6 +265,19 @@ class TestUtilsModule:
 
         with pytest.raises(ValueError, match="Threshold must be between 0 and 1"):
             kalign.utils.consensus_sequence(aligned, threshold=1.1)
+
+    def test_case_and_gap_characters(self):
+        """Case is ignored, and every gap character Kalign reads is a gap."""
+        aligned = ["ACG-T-", "acg.t_", "ACGAT~"]
+        stats = kalign.utils.alignment_stats(aligned)
+
+        assert stats["identity"] == 1.0
+        assert stats["conservation"] == 5 / 6  # the last column has only gaps
+        assert stats["gap_fraction"] == 5 / 18
+        assert (kalign.utils.pairwise_identity_matrix(aligned) == 1.0).all()
+        assert kalign.utils.consensus_sequence(aligned, threshold=1.0) == "ACGAT-"
+        assert kalign.utils.consensus_sequence(["acgt", "acgt"]) == "acgt"
+        assert kalign.utils.remove_gap_columns(aligned) == ["ACG-T", "acg.t", "ACGAT"]
 
 
 class TestBackwardCompatibility:

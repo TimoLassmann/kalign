@@ -6,57 +6,6 @@
 static int sort_tasks_by_priority(const void *a, const void *b);
 static int sort_tasks_by_c(const void *a, const void *b);
 
-#ifdef TASKWRITETEST
-#include "tlrng.h"
-int main(void)
-{
-        struct rng_state* rng = NULL;
-        struct aln_tasks *t = NULL;
-        rng = init_rng(0);
-
-        int n_tasks = 54;
-
-        alloc_tasks(&t, n_tasks);
-
-        for(int i = 0; i < n_tasks;i++){
-                t->list[i]->score = 0.0;
-                t->list[i]->a = tl_random_int(rng, 1000);
-                t->list[i]->b = tl_random_int(rng, 1000);
-                t->list[i]->c = tl_random_int(rng, 1000);
-                t->list[i]->p = tl_random_int(rng, 1000);
-                t->list[i]->n = tl_random_int(rng, 1000);
-                t->n_tasks++;
-        }
-
-
-        RUN(write_tasks(t, "task_write_test.txt"));
-
-
-        free_tasks(t);
-        t = 0;
-
-        RUN(read_tasks(&t, "task_write_test.txt" ));
-
-        for(int i = 0; i < t->n_tasks;i++){
-                struct task* a = t->list[i];
-                fprintf(stdout,"%d %d %d %d %d\n",a->a,a->b,a->c,a->p,a->n);
-        }
-
-        free_tasks(t);
-        free_rng(rng);
-        return EXIT_SUCCESS;
-ERROR:
-        if(t){
-                free_tasks(t);
-        }
-        if(rng){
-                free_rng(rng);
-        }
-        return EXIT_FAILURE;
-}
-
-#endif
-
 int write_tasks(struct aln_tasks *t, char *filename)
 {
 

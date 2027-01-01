@@ -12,11 +12,14 @@ struct msa_seq;
 
 EXTERN int msa_seq_cpy(struct msa_seq *d, struct msa_seq *src);
 EXTERN int msa_cpy(struct msa** dest, struct msa* src);
+EXTERN int finalise_input_alignment(struct msa* msa, const char* what);
 EXTERN int merge_msa(struct msa** dest, struct msa* src);
 
 EXTERN int dealign_msa(struct msa *msa);
 
 EXTERN int detect_alphabet(struct msa *msa);
+EXTERN int msa_add_char(struct msa *msa, struct msa_seq *seq, unsigned char c);
+EXTERN void msa_report_removed(struct msa *msa);
 EXTERN int detect_aligned(struct msa *msa);
 EXTERN int set_sip_nsip(struct msa *msa);
 

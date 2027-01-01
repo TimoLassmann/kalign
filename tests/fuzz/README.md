@@ -1,7 +1,9 @@
 # Fuzz targets
 
 Malformed input must give an error message, never a crash. These targets feed
-arbitrary bytes to the code that reads and aligns input.
+arbitrary bytes to the code that reads and aligns input. They also abort when a
+sequence loses a residue or a written alignment reads back differently
+(`fuzz_check.h`).
 
 | Target | What it runs |
 |---|---|

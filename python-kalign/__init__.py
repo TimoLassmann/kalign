@@ -132,7 +132,7 @@ def _resolve_mode_name(mode):
 
 
 _FAST_ONLY_OPTIONS = ("gap_open", "gap_extend", "terminal_gap_extend")
-_ACCURATE_ONLY_OPTIONS = ("fill_in", "fill_anchor_frac", "fill_support")
+_ACCURATE_ONLY_OPTIONS = ("fill_in", "fill_anchor_frac")
 _ACCURATE_MODES = ("accurate", "recall")
 
 
@@ -159,7 +159,6 @@ def _resolve_mode_for_options(
     terminal_gap_extend,
     fill_in,
     fill_anchor_frac,
-    fill_support,
 ):
     """Resolve the mode name and enforce the option rule.
 
@@ -175,7 +174,6 @@ def _resolve_mode_for_options(
         "terminal_gap_extend": terminal_gap_extend,
         "fill_in": fill_in,
         "fill_anchor_frac": fill_anchor_frac,
-        "fill_support": fill_support,
     }
     if accurate:
         for name in _FAST_ONLY_OPTIONS:
@@ -228,8 +226,8 @@ def _confidence_to_pp_string(seq: str, confidences: list) -> str:
 _FILL_MODES = {"off": 0, "realign": 1, "project": 2, "attach": 3}
 
 
-def _parse_fill(fill_in, fill_anchor_frac, fill_support):
-    """Return (fill_in, fill_anchor_frac, fill_support) for _core; negative/0 keeps the preset."""
+def _parse_fill(fill_in, fill_anchor_frac):
+    """Return (fill_in, fill_anchor_frac) for _core; negative keeps the preset."""
     if fill_in is None:
         f = -1
     elif isinstance(fill_in, bool):
@@ -251,17 +249,9 @@ def _parse_fill(fill_in, fill_anchor_frac, fill_support):
         a = float(fill_anchor_frac)
         if not 0.0 <= a <= 1.0:
             raise ValueError("fill_anchor_frac must be in [0, 1]")
-    if fill_support is None:
-        n = 0
-    elif (
-        isinstance(fill_support, int)
-        and not isinstance(fill_support, bool)
-        and fill_support >= 1
-    ):
-        n = fill_support
-    else:
-        raise ValueError("fill_support must be an integer >= 1")
-    return f, a, n
+        if f not in (_FILL_MODES["realign"], _FILL_MODES["project"]):
+            raise ValueError("fill_anchor_frac needs fill_in='realign' or 'project'")
+    return f, a
 
 
 def _infer_skbio_type(sequences, skbio_seq):
@@ -279,7 +269,13 @@ def _infer_skbio_type(sequences, skbio_seq):
 
 
 def _validate_sequences(sequences):
-    """Validate input sequences, raising on empty/invalid input."""
+    """Check that this is a list of at least two strings.
+
+    The characters are checked by the C library, by the same rule as for
+    files: white space is ignored, "-", ".", "_" and "~" are gaps, other
+    characters that are not letters are removed with a UserWarning, and a
+    sequence without residues raises ValueError.
+    """
     if not sequences:
         raise ValueError("No sequences were found in the input")
 
@@ -290,52 +286,6 @@ def _validate_sequences(sequences):
 
     if not all(isinstance(seq, str) for seq in sequences):
         raise ValueError("All sequences must be strings")
-
-    empty_sequences = []
-    for i, seq in enumerate(sequences):
-        if not seq or not seq.strip():
-            empty_sequences.append(i)
-
-    if empty_sequences:
-        if len(empty_sequences) == 1:
-            raise ValueError(
-                f"Sequence at index {empty_sequences[0]} is empty or contains only whitespace"
-            )
-        else:
-            raise ValueError(
-                f"Sequences at indices {empty_sequences} are empty or contain only whitespace"
-            )
-
-    for i, seq in enumerate(sequences):
-        cleaned_seq = "".join(seq.split())
-        if len(cleaned_seq) == 0:
-            raise ValueError(
-                f"Sequence at index {i} contains only whitespace characters"
-            )
-        if not any(char.isalpha() for char in cleaned_seq):
-            raise ValueError(
-                f"Sequence at index {i} contains no residues (only gaps or other non-letter characters)"
-            )
-        if any(ord(char) < 32 for char in cleaned_seq if char not in "\t\n\r"):
-            raise ValueError(
-                f"Sequence at index {i} contains invalid control characters"
-            )
-        invalid_chars = set(char for char in cleaned_seq if char.isdigit())
-        if invalid_chars:
-            raise ValueError(
-                f"Sequence at index {i} contains invalid characters: {sorted(invalid_chars)}. "
-                f"Sequences should only contain valid biological sequence characters."
-            )
-
-    very_short_sequences = [
-        i for i, seq in enumerate(sequences) if len(seq.strip()) < 3
-    ]
-    if very_short_sequences and len(very_short_sequences) > len(sequences) * 0.5:
-        warnings.warn(
-            "Many sequences are very short (< 3 characters). This may affect alignment quality.",
-            UserWarning,
-            stacklevel=3,
-        )
 
 
 def align(
@@ -350,7 +300,6 @@ def align(
     ids: Optional[List[str]] = None,
     fill_in: Optional[Union[str, int, bool]] = None,
     fill_anchor_frac: Optional[float] = None,
-    fill_support: Optional[int] = None,
 ) -> Union[List[str], Any]:
     """
     Multiple sequence alignment via Kalign.
@@ -358,7 +307,11 @@ def align(
     Parameters
     ----------
     sequences : list of str
-        List of sequences to align.
+        List of sequences to align. Characters are treated as in a file:
+        white space is ignored, gaps ("-", ".", "_", "~") are removed before
+        aligning, and digits, "*" and other punctuation are removed with a
+        UserWarning. A sequence without residues, a control character or a
+        non-ASCII character raises ValueError.
     seq_type : str or int, optional
         Sequence type: "auto", "protein", "dna" or "rna" (default: "auto",
         detected from the input). Any other value overrides detection and
@@ -392,15 +345,13 @@ def align(
         leaves in columns of their own. 'realign' realigns each segment
         between anchor columns afresh; 'project' places segment residues
         as in the POAR-best run; 'attach' lets such a residue join an
-        existing column on a pair with >= fill_support votes. None keeps
+        existing column on a single vote. None keeps
         the preset (off).
     fill_anchor_frac : float, optional
         'realign'/'project' anchors are consensus columns with at least
         max(2, ceil(fill_anchor_frac * n_seq)) residues. None keeps the
-        preset (0.0). mode="accurate" only.
-    fill_support : int, optional
-        'attach' vote threshold (1..n_runs). None keeps the preset (1).
-        mode="accurate" only.
+        preset (0.0). mode="accurate" only, with fill_in 'realign' or
+        'project' (ValueError otherwise).
 
     Returns
     -------
@@ -417,7 +368,6 @@ def align(
         terminal_gap_extend,
         fill_in,
         fill_anchor_frac,
-        fill_support,
     )
     n_threads = _resolve_threads(n_threads)
 
@@ -430,7 +380,7 @@ def align(
         float(gap_extend) if gap_extend is not None else -1.0,
         float(terminal_gap_extend) if terminal_gap_extend is not None else -1.0,
         n_threads,
-        *_parse_fill(fill_in, fill_anchor_frac, fill_support),
+        *_parse_fill(fill_in, fill_anchor_frac),
     )
     if isinstance(result, tuple):
         aligned_seqs = result[0]
@@ -438,12 +388,10 @@ def align(
     else:
         aligned_seqs = result
 
-    return _format_result(
-        aligned_seqs, sequences, seq_type_name, confidence_data, fmt, ids
-    )
+    return _format_result(aligned_seqs, seq_type_name, confidence_data, fmt, ids)
 
 
-def _format_result(aligned_seqs, sequences, seq_type_name, confidence_data, fmt, ids):
+def _format_result(aligned_seqs, seq_type_name, confidence_data, fmt, ids):
     """Format alignment result based on requested format."""
     if ids is not None and len(ids) != len(aligned_seqs):
         raise ValueError(
@@ -495,7 +443,7 @@ def _format_result(aligned_seqs, sequences, seq_type_name, confidence_data, fmt,
         if seq_type_name in skbio_type_map:
             SeqClass = skbio_type_map[seq_type_name]
         else:
-            SeqClass = _infer_skbio_type(sequences, skbio_seq)
+            SeqClass = _infer_skbio_type(aligned_seqs, skbio_seq)
 
         return TabularMSA(
             [SeqClass(s, metadata={"id": i}) for s, i in zip(aligned_seqs, ids)]
@@ -514,6 +462,9 @@ def set_num_threads(n: int) -> None:
     own. The library caps the count at the number of cores and warns.
     """
     global _default_threads
+    if isinstance(n, bool) or not isinstance(n, numbers.Integral):
+        raise ValueError("Number of threads must be an integer")
+    n = int(n)
     if n < 1:
         raise ValueError("Number of threads must be at least 1")
     _thread_local.num_threads = n
@@ -535,7 +486,6 @@ def align_from_file(
     mode: Optional[str] = None,
     fill_in: Optional[Union[str, int, bool]] = None,
     fill_anchor_frac: Optional[float] = None,
-    fill_support: Optional[int] = None,
 ) -> AlignedSequences:
     """
     Align sequences from a file using Kalign.
@@ -568,15 +518,13 @@ def align_from_file(
         leaves in columns of their own. 'realign' realigns each segment
         between anchor columns afresh; 'project' places segment residues
         as in the POAR-best run; 'attach' lets such a residue join an
-        existing column on a pair with >= fill_support votes. None keeps
+        existing column on a single vote. None keeps
         the preset (off).
     fill_anchor_frac : float, optional
         'realign'/'project' anchors are consensus columns with at least
         max(2, ceil(fill_anchor_frac * n_seq)) residues. None keeps the
-        preset (0.0). mode="accurate" only.
-    fill_support : int, optional
-        'attach' vote threshold (1..n_runs). None keeps the preset (1).
-        mode="accurate" only.
+        preset (0.0). mode="accurate" only, with fill_in 'realign' or
+        'project' (ValueError otherwise).
 
     Returns
     -------
@@ -594,7 +542,6 @@ def align_from_file(
         terminal_gap_extend,
         fill_in,
         fill_anchor_frac,
-        fill_support,
     )
     n_threads = _resolve_threads(n_threads)
 
@@ -606,7 +553,7 @@ def align_from_file(
         float(gap_extend) if gap_extend is not None else -1.0,
         float(terminal_gap_extend) if terminal_gap_extend is not None else -1.0,
         n_threads,
-        *_parse_fill(fill_in, fill_anchor_frac, fill_support),
+        *_parse_fill(fill_in, fill_anchor_frac),
     )
     if len(result) == 3:
         names, sequences, conf = result
@@ -641,10 +588,10 @@ def write_alignment(
     output_file : str
         Path to output file
     format : str, optional
-        Output format, matched case-insensitively: "fasta" ("fa"), "clustal"
-        ("aln"), "stockholm" ("sto"), "phylip" ("phy") (default: "fasta").
-        The names "msf" and "clu" are not accepted here; use
-        align_file_to_file() for those.
+        Output format, matched case-insensitively: "fasta" ("fa", "afa"),
+        "msf", "clustal" ("clu", "aln"), "stockholm" ("sto"), "phylip"
+        ("phy") (default: "fasta"). FASTA, MSF and Clustal are written by the
+        same code as the command line's output.
     ids : list of str, optional
         Sequence IDs. If None, generates seq0, seq1, etc.
     column_confidence : list of float, optional
@@ -655,29 +602,17 @@ def write_alignment(
     if not sequences:
         raise ValueError("Empty sequence list provided")
 
-    format_lower = format.lower()
-    format_map = {
-        "fasta": "fasta",
-        "fa": "fasta",
-        "clustal": "clustal",
-        "aln": "clustal",
-        "stockholm": "stockholm",
-        "sto": "stockholm",
-        "phylip": "phylip",
-        "phy": "phylip",
-    }
-    if format_lower not in format_map:
-        raise ValueError(
-            f"Invalid format: {format}. Must be one of: fasta, clustal, stockholm, phylip"
-        )
-    mapped_format = format_map[format_lower]
-
     from . import io as _io
 
-    if mapped_format == "fasta":
-        _io.write_fasta(sequences, output_file, ids=ids)
-    elif mapped_format == "clustal":
-        _io.write_clustal(sequences, output_file, ids=ids)
+    mapped_format = _io._OUTPUT_FORMATS.get(format.lower())
+    if mapped_format is None:
+        raise ValueError(
+            f"Invalid format: {format}. Must be one of: "
+            "fasta, msf, clustal, stockholm, phylip"
+        )
+
+    if mapped_format in _io._LIBRARY_FORMATS:
+        _io._write_with_library(sequences, output_file, ids, mapped_format)
     elif mapped_format == "stockholm":
         _io.write_stockholm(
             sequences,
@@ -775,7 +710,6 @@ def align_file_to_file(
     mode: Optional[str] = None,
     fill_in: Optional[Union[str, int, bool]] = None,
     fill_anchor_frac: Optional[float] = None,
-    fill_support: Optional[int] = None,
 ) -> None:
     """
     Align sequences from input file and write result to output file.
@@ -788,8 +722,8 @@ def align_file_to_file(
         Path to output alignment file
     format : str, optional
         Output format, matched case-insensitively: "fasta" ("fa", "afa"),
-        "msf", "clu" ("clustal") (default: "fasta"). Any other name raises
-        an error from the C library.
+        "msf", "clu" ("clustal", "aln") (default: "fasta"). Any other name
+        raises ValueError.
     seq_type : str or int, optional
         Sequence type: "auto", "protein", "dna" or "rna" (default: "auto",
         detected from the input). Any other value overrides detection and
@@ -814,15 +748,13 @@ def align_file_to_file(
         leaves in columns of their own. 'realign' realigns each segment
         between anchor columns afresh; 'project' places segment residues
         as in the POAR-best run; 'attach' lets such a residue join an
-        existing column on a pair with >= fill_support votes. None keeps
+        existing column on a single vote. None keeps
         the preset (off).
     fill_anchor_frac : float, optional
         'realign'/'project' anchors are consensus columns with at least
         max(2, ceil(fill_anchor_frac * n_seq)) residues. None keeps the
-        preset (0.0). mode="accurate" only.
-    fill_support : int, optional
-        'attach' vote threshold (1..n_runs). None keeps the preset (1).
-        mode="accurate" only.
+        preset (0.0). mode="accurate" only, with fill_in 'realign' or
+        'project' (ValueError otherwise).
     """
     if not os.path.exists(input_file):
         raise FileNotFoundError(f"Input file not found: {input_file}")
@@ -836,7 +768,6 @@ def align_file_to_file(
         terminal_gap_extend,
         fill_in,
         fill_anchor_frac,
-        fill_support,
     )
     n_threads = _resolve_threads(n_threads)
 
@@ -850,7 +781,7 @@ def align_file_to_file(
         float(gap_open) if gap_open is not None else -1.0,
         float(gap_extend) if gap_extend is not None else -1.0,
         float(terminal_gap_extend) if terminal_gap_extend is not None else -1.0,
-        *_parse_fill(fill_in, fill_anchor_frac, fill_support),
+        *_parse_fill(fill_in, fill_anchor_frac),
     )
 
 
@@ -972,9 +903,11 @@ def add_to_alignment(
 ) -> None:
     """Add new sequences to an existing alignment.
 
-    Each new sequence is aligned against the consensus profile of the
-    existing alignment. The existing sequences are NOT re-aligned — their
-    gaps are preserved exactly.
+    The new sequences are aligned one after the other to the profile of the
+    alignment, as in progressive alignment, with the settings of mode="fast".
+    All residues are kept: where a new sequence has residues that fit no
+    column, a new column is opened and the other rows get a gap there. The
+    existing rows are not re-aligned: residues that shared a column still do.
 
     Parameters
     ----------
@@ -986,10 +919,11 @@ def add_to_alignment(
         Path to output file (existing + new sequences, all aligned).
     format : str, optional
         Output format, matched case-insensitively: "fasta" ("fa", "afa"),
-        "msf", "clu" ("clustal") (default: "fasta"). Any other name raises
-        an error from the C library.
+        "msf", "clu" ("clustal", "aln") (default: "fasta"). Any other name
+        raises ValueError.
     n_threads : int, optional
-        Number of threads (default 1, see set_num_threads()).
+        Accepted for symmetry with the other functions; adding sequences uses
+        one thread, because each step needs the one before it.
     seq_type : str or int, optional
         Sequence type: "auto", "protein", "dna" or "rna" (default: "auto",
         detected from the input). Any other value overrides detection and

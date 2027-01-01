@@ -14,20 +14,6 @@ class TestInputValidation:
         with pytest.raises(ValueError, match="No sequences were found in the input"):
             kalign.align([])
 
-    def test_empty_strings_in_list(self):
-        """Test empty strings in sequence list."""
-        with pytest.raises(
-            ValueError, match="Sequence at index 1 is empty or contains only whitespace"
-        ):
-            kalign.align(["ATCG", "", "GCTA"])
-
-    def test_whitespace_only_sequences(self):
-        """Test sequences with only whitespace."""
-        with pytest.raises(
-            ValueError, match="Sequence at index 1 is empty or contains only whitespace"
-        ):
-            kalign.align(["ATCG", "   ", "GCTA"])
-
     def test_non_string_sequences(self):
         """Test non-string elements in sequence list."""
         with pytest.raises(ValueError, match="must be strings"):

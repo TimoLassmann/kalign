@@ -4,6 +4,7 @@
 #include <strings.h>
 #include <errno.h>
 #include <ctype.h>
+#include <limits.h>
 #include <time.h>
 
 /* #include "strnlen_compat.h" */
@@ -77,7 +78,7 @@ static void free_in_buffer(struct in_buffer* b);
 
 static int detect_alignment_format(struct in_buffer* b,int* type);
 static int in_buffer_is_empty(struct in_buffer* b);
-static int seq_line_byte_ok(unsigned char c, int nl);
+static int line_is_blank(const char* p, int len);
 
 static int null_terminate_sequences(struct msa* msa);
 static int sort_out_lines(const void *a, const void *b);
@@ -310,13 +311,72 @@ ERROR:
         return FAIL;
 }
 
+int kalign_write_aligned(char** aligned, char** names, int numseq, const char* outfile, const char* format)
+{
+        struct msa* msa = NULL;
+        size_t len;
+
+        ASSERT(aligned != NULL && names != NULL, "No alignment");
+        ASSERT(numseq >= 1, "No sequences (%d).", numseq);
+        for(int i = 0; i < numseq; i++){
+                ASSERT(aligned[i] != NULL && names[i] != NULL, "Sequence %d is NULL.", i + 1);
+        }
+        len = strlen(aligned[0]);
+        if(len == 0 || len > INT_MAX - 1){
+                ERROR_MSG("The alignment is empty or too long.");
+        }
+        RUN(alloc_msa(&msa, numseq));
+        msa->numseq = numseq;
+        msa->quiet = 1;
+        for(int i = 0; i < numseq; i++){
+                struct msa_seq* seq = msa->sequences[i];
+                if(strlen(aligned[i]) != len){
+                        ERROR_MSG("Row %d has %zu columns, row 1 has %zu: the rows of an alignment have the same length.",
+                                  i + 1, strlen(aligned[i]), len);
+                }
+                if(strpbrk(names[i], "\r\n")){
+                        ERROR_MSG("The name of sequence %d contains a line break.", i + 1);
+                }
+                for(size_t j = 0; j < len; j++){
+                        const unsigned char c = (unsigned char)aligned[i][j];
+                        if(c >= 128 || !isgraph(c)){
+                                ERROR_MSG("Row %d contains white space, a control character or a non-ASCII character (byte 0x%02x at position %zu).",
+                                          i + 1, c, j + 1);
+                        }
+                        if(isalpha(c)){
+                                msa->letter_freq[c]++;
+                                seq->len++;
+                        }
+                }
+                MREALLOC(seq->seq, sizeof(char) * (len + 1));
+                memcpy(seq->seq, aligned[i], len + 1);
+                MREALLOC(seq->name, sizeof(char) * (strlen(names[i]) + 1));
+                memcpy(seq->name, names[i], strlen(names[i]) + 1);
+        }
+        RUN(detect_alphabet(msa));      /* the MSF header names the type */
+        msa->alnlen = (int)len;
+        msa->aligned = ALN_STATUS_FINAL;
+        RUN(kalign_write_msa(msa, (char*)outfile, (char*)format));
+        kalign_free_msa(msa);
+        return OK;
+ERROR:
+        kalign_free_msa(msa);
+        return FAIL;
+}
+
+int kalign_check_format(const char* format)
+{
+        int type;
+        return parse_format_argument((char*)format, &type);
+}
+
 int parse_format_argument(char* format, int* type)
 {
         int out_format = -1;
         if(format){
                 if(!strcasecmp(format,"msf")){
                         out_format = FORMAT_MSF;
-                }else if(!strcasecmp(format,"clu") || !strcasecmp(format,"clustal")){
+                }else if(!strcasecmp(format,"clu") || !strcasecmp(format,"clustal") || !strcasecmp(format,"aln")){
                         out_format = FORMAT_CLU;
                 }else if(!strcasecmp(format,"fasta") || !strcasecmp(format,"fa") || !strcasecmp(format,"afa")){
                         out_format  = FORMAT_FA;
@@ -413,6 +473,18 @@ int detect_alignment_format(struct in_buffer*b,int* type)
         if(hints[2]){
                 *type = FORMAT_CLU;
         }
+        /* A file that starts with a '>' header (after blank and ';' comment
+           lines) is FASTA, whatever words its headers hold. */
+        for(i = 0; i < b->n_lines; i++){
+                line = b->l[i]->line;
+                if(line[0] == ';' || line_is_blank(line, b->l[i]->len)){
+                        continue;
+                }
+                if(line[0] == '>'){
+                        *type = FORMAT_FA;
+                }
+                break;
+        }
         //fprintf(stdout,"fa: %d msf:%d clu:%d", hints[0],hints[1],hints[2]);
 
         return OK;
@@ -452,12 +524,7 @@ int read_file_stdin(struct in_buffer** buffer,char* infile)
         b->has_content = 0;
 
         while ((nread = getline(&line, &b_len, f_ptr)) != -1){
-                //LOG_MSG("Read %d ", nread);
-                //while(fgets(line, BUFFER_LEN, f_ptr)){
-                line_len = nread;
-                //tmp = b->l[b->n_lines]->line;
-                tmp= NULL;
-                MMALLOC(tmp, sizeof(char) * (line_len+1));
+                line_len = (int)nread;
                 start = 0;
                 /* UTF-8 byte order mark at the start of the file */
                 if(b->n_lines == 0 && line_len >= 3 &&
@@ -469,23 +536,24 @@ int read_file_stdin(struct in_buffer** buffer,char* infile)
                                 b->has_content = 1;
                         }
                 }
-                for(i = 0; i + start < line_len;i++){
-
-                        if(iscntrl((unsigned char) line[i + start])){
-                                break;
+                while(line_len > start && (line[line_len-1] == '\n' || line[line_len-1] == '\r')){
+                        line_len--;
+                }
+                /* a carriage return inside the line ends a line too (old Mac files) */
+                do{
+                        for(i = start; i < line_len && line[i] != '\r'; i++){}
+                        tmp = NULL;
+                        MMALLOC(tmp, sizeof(char) * (i - start + 1));
+                        memcpy(tmp, line + start, i - start);
+                        tmp[i - start] = 0;
+                        b->l[b->n_lines]->line = tmp;
+                        b->l[b->n_lines]->len = i - start;
+                        b->n_lines++;
+                        if(b->n_lines == b->alloc_lines){
+                                RUN(resize_in_buffer(b));
                         }
-                        tmp[i] = line[i + start];
-                }
-                tmp[i] = 0;
-                //memcpy(tmp, line, line_len);
-                //tmp[line_len-1] = 0;
-                b->l[b->n_lines]->line = tmp;
-                b->l[b->n_lines]->len = i;
-                b->n_lines++;
-                if(b->n_lines == b->alloc_lines){
-                        RUN(resize_in_buffer(b));
-                }
-
+                        start = i + 1;
+                }while(i < line_len);
         }
         if(f_ptr != stdin){
                 fclose(f_ptr);
@@ -503,16 +571,65 @@ static int in_buffer_is_empty(struct in_buffer* b)
         return !b->has_content;
 }
 
-/* Sequence data must be ASCII: letter_freq has 128 entries and the
-   alphabets are defined on ASCII letters. nl is the 0-based line index. */
-static int seq_line_byte_ok(unsigned char c, int nl)
+/* Add the sequence characters of one line (0-based index nl) to seq, by the
+   rule of msa_add_char(). */
+static int add_seq_chars(struct msa* msa, struct msa_seq* seq, const char* p, int len, int nl)
 {
-        if(c >= 128){
-                ERROR_MSG("Line %d: non-ASCII byte 0x%02x in sequence data.", nl + 1, c);
+        for(int i = 0; i < len; i++){
+                const unsigned char c = (unsigned char)p[i];
+                if(!msa_add_char(msa, seq, c)){
+                        if(c >= 128){
+                                ERROR_MSG("Line %d: non-ASCII byte 0x%02x in sequence data.", nl + 1, c);
+                        }
+                        ERROR_MSG("Line %d: control character (byte 0x%02x) in sequence data.", nl + 1, c);
+                }
+                if(seq->alloc_len == seq->len){
+                        RUN(resize_msa_seq(seq));
+                }
         }
         return OK;
 ERROR:
         return FAIL;
+}
+
+/* 1 if the line is empty or white space only. */
+static int line_is_blank(const char* p, int len)
+{
+        for(int i = 0; i < len; i++){
+                if(!isspace((unsigned char)p[i])){
+                        return 0;
+                }
+        }
+        return 1;
+}
+
+/* Length of the first word of a line. */
+static int first_word_len(const char* p, int len)
+{
+        int i = 0;
+        while(i < len && !isspace((unsigned char)p[i])){
+                i++;
+        }
+        return i;
+}
+
+/* Length of an alignment row without a residue count at its end: Clustal and
+   MSF rows may end in white space and a number. */
+static int len_without_count(const char* p, int len)
+{
+        int end = len;
+        int i;
+        while(end > 0 && isspace((unsigned char)p[end-1])){
+                end--;
+        }
+        i = end;
+        while(i > 0 && isdigit((unsigned char)p[i-1])){
+                i--;
+        }
+        if(i < end && i > 0 && isspace((unsigned char)p[i-1])){
+                return i;
+        }
+        return len;
 }
 
 int read_fasta( struct in_buffer* b,struct msa** m)
@@ -522,7 +639,6 @@ int read_fasta( struct in_buffer* b,struct msa** m)
 
         char* line = NULL;
         int line_len;
-        int i;
         int nl;
 
         if(msa == NULL){
@@ -562,27 +678,17 @@ int read_fasta( struct in_buffer* b,struct msa** m)
                         msa->numseq++;
 
                 }else{
-                        for(i = 0;i < line_len;i++){
-                                const unsigned char c = (unsigned char)line[i];
-                                RUN(seq_line_byte_ok(c, nl));
-                                if(!seq_ptr && (isalpha(c) || ispunct(c))){
+                        if(!seq_ptr){
+                                if(!line_is_blank(line, line_len)){
                                         ERROR_MSG("Line %d: encountered a sequence before encountering its name (no '>' header line above it).", nl + 1);
                                 }
-                                msa->letter_freq[c]++;
-                                if(isalpha(c)){
-                                        seq_ptr->seq[seq_ptr->len] = (char)c;
-                                        seq_ptr->len++;
-                                        if(seq_ptr->alloc_len == seq_ptr->len){
-                                                RUN(resize_msa_seq(seq_ptr));
-                                        }
-                                }else if(ispunct(c)){
-                                        seq_ptr->gaps[seq_ptr->len]++;
-                                }
+                                continue;
                         }
-
+                        RUN(add_seq_chars(msa, seq_ptr, line, line_len, nl));
                 }
         }
         RUN(null_terminate_sequences(msa));
+        msa_report_removed(msa);
 
 
         *m = msa;
@@ -600,73 +706,62 @@ int read_clu(struct in_buffer* b , struct msa** m)
         struct msa_seq* seq_ptr = NULL;
 
         char* line = NULL;
-        int i,j;
-        char* p;
+        int j;
         int active_seq = 0;
         int line_len;
         int nl,ni;
+        int old_kalign;
 
         if(msa == NULL){
                 RUN(alloc_msa(&msa,512));
                 /* msa = alloc_msa(); */
         }
 
-        ni =0;
-        for(nl = 0; nl < b->n_lines;nl++){
-                line = b->l[nl]->line;
-                line_len = b->l[nl]->len;
+        /* the header is the first line that is not blank */
+        ni = 0;
+        while(ni < b->n_lines && line_is_blank(b->l[ni]->line, b->l[ni]->len)){
                 ni++;
-                break;
         }
-        active_seq =0;
-        for(nl = ni; nl < b->n_lines;nl++){
+        /* Kalign writes rows without spaces, but before 4.0.2 it wrote the whole
+           FASTA header as the name: the sequence is the last word of the row. */
+        old_kalign = ni < b->n_lines && strncmp(b->l[ni]->line, "Kalign (", 8) == 0;
+
+        active_seq = 0;
+        for(nl = ni + 1; nl < b->n_lines;nl++){
                 line = b->l[nl]->line;
                 line_len = b->l[nl]->len;
 
-                if(!line_len){
+                if(line_is_blank(line, line_len)){
                         active_seq = 0;
-                }else{
-                        if(!isspace((unsigned char)line[0])){
-                                if(msa->alloc_numseq == active_seq){
-                                        RUN(resize_msa(msa));
-                                }
-                                seq_ptr = msa->sequences[active_seq];
-
-                                p = line;
-                                j = 0;
-                                for(i = 0;i < line_len;i++){
-                                        if(i == MSA_NAME_LEN-1){
-                                                seq_ptr->name[i] = 0;
-                                                j = i;
-                                                break;
-                                        }
-                                        if(isspace((unsigned char)p[i])){
-                                                j = i;
-                                                break;
-                                        }
-                                        seq_ptr->name[i] = p[i];
-                                }
-                                seq_ptr->name[j] = 0;
-                                for(i = j;i < line_len;i++){
-                                        const unsigned char c = (unsigned char)p[i];
-                                        RUN(seq_line_byte_ok(c, nl));
-                                        msa->letter_freq[c]++;
-                                        if(isalpha(c)){
-                                                seq_ptr->seq[seq_ptr->len] = (char)c;
-                                                seq_ptr->len++;
-                                                if(seq_ptr->alloc_len == seq_ptr->len){
-                                                        RUN(resize_msa_seq(seq_ptr));
-                                                }
-                                        }else if(ispunct(c)){
-                                                seq_ptr->gaps[seq_ptr->len]++;
-                                        }
-                                }
-                                active_seq++;
-                                msa->numseq = MACRO_MAX(msa->numseq, active_seq);
+                }else if(!isspace((unsigned char)line[0])){
+                        if(msa->alloc_numseq == active_seq){
+                                RUN(resize_msa(msa));
                         }
+                        seq_ptr = msa->sequences[active_seq];
+
+                        j = first_word_len(line, line_len);
+                        if(line_is_blank(line + j, line_len - j)){
+                                ERROR_MSG("Line %d: Clustal row without a name and a sequence separated by white space.", nl + 1);
+                        }
+                        snprintf(seq_ptr->name, MSA_NAME_LEN, "%.*s", j, line);
+                        if(old_kalign){
+                                while(line_len > 0 && isspace((unsigned char)line[line_len-1])){
+                                        line_len--;
+                                }
+                                j = line_len;
+                                while(!isspace((unsigned char)line[j-1])){
+                                        j--;
+                                }
+                        }else{
+                                line_len = len_without_count(line, line_len);
+                        }
+                        RUN(add_seq_chars(msa, seq_ptr, line + j, line_len - j, nl));
+                        active_seq++;
+                        msa->numseq = MACRO_MAX(msa->numseq, active_seq);
                 }
         }
         RUN(null_terminate_sequences(msa));
+        msa_report_removed(msa);
 
         *m = msa;
         return OK;
@@ -697,8 +792,7 @@ int read_msf(struct in_buffer* b,struct msa** m)
                 li++;
                 /* line_len--;     /\* last character is newline  *\/ */
                 //fprintf(stdout,"%d \"%s\"\n",line_len,line);
-                if(strstr(line, "//")){
-                        //      LOG_MSG("Header done");
+                if(strncmp(line + strspn(line, " \t"), "//", 2) == 0){
                         break;
                 }
                 /* look for name  */
@@ -713,11 +807,17 @@ int read_msf(struct in_buffer* b,struct msa** m)
                         }
                         /* LOG_MSG("Found name: %s len %d", p, strlen(p)); */
                         seq_ptr = msa->sequences[active_seq];
-                        /* the name ends at white space, the end of the line or MSA_NAME_LEN-1 */
-                        for(i = 0;i < MSA_NAME_LEN-1 && p[i] && !isspace((unsigned char)p[i]);i++){
-                                seq_ptr->name[i] = p[i];
+                        /* Everything up to "Len:" for now; cut to the first word below.
+                           Before 4.0.2 Kalign wrote the whole FASTA header here and
+                           in the rows. */
+                        i = (int)(strstr(line, "Len:") - p);
+                        if(i < 0){
+                                i = (int)strlen(p);
                         }
-                        seq_ptr->name[i] = 0;
+                        while(i > 0 && isspace((unsigned char)p[i-1])){
+                                i--;
+                        }
+                        snprintf(seq_ptr->name, MSA_NAME_LEN, "%.*s", i, p);
                         seq_ptr->seq[0] = 0;
                         msa->numseq++;
                         active_seq++;
@@ -729,47 +829,30 @@ int read_msf(struct in_buffer* b,struct msa** m)
                 line = b->l[nl]->line;
                 line_len = b->l[nl]->len;
                 /* line_len--;     /\* last character is newline  *\/ */
-                if(!line_len){
+                if(line_is_blank(line, line_len)){
                         active_seq = 0;
-                }else{
-                        if(!isspace((unsigned char)line[0])){
-                                if(active_seq >= msa->numseq){
-                                        ERROR_MSG("Line %d: MSF block has more sequence rows than the %d names in the header.", nl + 1, msa->numseq);
-                                }
-                                seq_ptr = msa->sequences[active_seq];
-                                //p = strstr(line,seq_ptr->name);
-                                //if(p){
-                                //LOG_MSG("Found bitsof seq %s", seq_ptr->name);
-                                p = line;
-                                j = strnlen(seq_ptr->name, MSA_NAME_LEN);
-                                if(j > line_len){
-                                        j = line_len;
-                                }
-                                p += j;
-                                for(i = 0;i < line_len-j;i++){
-                                        const unsigned char c = (unsigned char)p[i];
-                                        RUN(seq_line_byte_ok(c, nl));
-                                        msa->letter_freq[c]++;
-                                        if(isalpha(c)){
-
-                                                seq_ptr->seq[seq_ptr->len] = (char)c;
-                                                seq_ptr->len++;
-                                                if(seq_ptr->alloc_len == seq_ptr->len){
-                                                        RUN(resize_msa_seq(seq_ptr));
-                                                }
-                                        }else if(ispunct(c)){
-                                                seq_ptr->gaps[seq_ptr->len]++;
-                                        }
-                                }
-
-                                //}
-                                active_seq++;
+                }else if(!isspace((unsigned char)line[0])){
+                        if(active_seq >= msa->numseq){
+                                ERROR_MSG("Line %d: MSF block has more sequence rows than the %d names in the header.", nl + 1, msa->numseq);
                         }
-
+                        seq_ptr = msa->sequences[active_seq];
+                        /* skip the name: as in the header, else the first word */
+                        j = (int)strlen(seq_ptr->name);
+                        if(j == 0 || strncmp(line, seq_ptr->name, j) != 0 ||
+                           !(line[j] == 0 || isspace((unsigned char)line[j]))){
+                                j = first_word_len(line, line_len);
+                        }
+                        line_len = MACRO_MAX(j, len_without_count(line, line_len));
+                        RUN(add_seq_chars(msa, seq_ptr, line + j, line_len - j, nl));
+                        active_seq++;
                 }
-                //fprintf(stdout,"%d \"%s\"\n",line_len,line);
+        }
+        for(i = 0; i < msa->numseq; i++){
+                seq_ptr = msa->sequences[i];
+                seq_ptr->name[first_word_len(seq_ptr->name, (int)strlen(seq_ptr->name))] = 0;
         }
         RUN(null_terminate_sequences(msa));
+        msa_report_removed(msa);
 
         *m = msa;
         //fclose(f_ptr);
@@ -782,6 +865,27 @@ ERROR:
 
 
 
+/* Ends the output (outfile NULL: standard output). An incomplete file, e.g. on
+   a full disk, is an error: the C library reports it only here or in ferror. */
+int msa_close_output(FILE** f_ptr, const char* outfile)
+{
+        FILE* f = *f_ptr;
+        int bad = ferror(f);
+        *f_ptr = NULL;
+        if(outfile){
+                bad |= fclose(f);
+        }else{
+                bad |= fflush(f);
+        }
+        if(bad){
+                ERROR_MSG("Could not write all of %s: %s. The output is incomplete.",
+                          outfile ? outfile : "the output", errno ? strerror(errno) : "write error");
+        }
+        return OK;
+ERROR:
+        return FAIL;
+}
+
 int write_msa_fasta(struct msa* msa,char* outfile)
 {
         FILE* f_ptr = NULL;
@@ -793,6 +897,7 @@ int write_msa_fasta(struct msa* msa,char* outfile)
                 if((f_ptr = fopen(outfile, "w")) == NULL){
                         ERROR_MSG("Could not open output file %s: %s", outfile, strerror(errno));
                 }
+                errno = 0;
         }
 
         for(i = 0; i < msa->numseq;i++){
@@ -826,9 +931,7 @@ int write_msa_fasta(struct msa* msa,char* outfile)
                         fprintf(f_ptr,"\n");
                 }
         }
-        if(outfile){
-                fclose(f_ptr);
-        }
+        RUN(msa_close_output(&f_ptr, outfile));
 
         return OK;
 ERROR:
@@ -858,6 +961,7 @@ int write_msa_fasta_from_gaps(struct msa* msa,char* outfile)
                 if((f_ptr = fopen(outfile, "w")) == NULL){
                         ERROR_MSG("Could not open output file %s: %s", outfile, strerror(errno));
                 }
+                errno = 0;
         }
 
         for(i = 0; i < msa->numseq;i++){
@@ -875,10 +979,7 @@ int write_msa_fasta_from_gaps(struct msa* msa,char* outfile)
                         fputc('\n', f_ptr);
                 }
         }
-        if(outfile){
-                fclose(f_ptr);
-                f_ptr = NULL;
-        }
+        RUN(msa_close_output(&f_ptr, outfile));
         MFREE(row);
         return OK;
 ERROR:
@@ -891,8 +992,150 @@ ERROR:
         return FAIL;
 }
 
+/* Names for the column formats (Clustal, MSF), where white space ends the name:
+   the first word of the header, at most MSA_NAME_LEN-1 bytes, never empty and
+   never the same for two sequences. FASTA output keeps the whole header. */
+static void free_column_names(char** names, int n)
+{
+        if(names){
+                for(int i = 0; i < n; i++){
+                        if(names[i]){
+                                MFREE(names[i]);
+                        }
+                }
+                MFREE(names);
+        }
+}
+
+struct name_ref{
+        char* name;
+        int idx;
+};
+
+static int cmp_name_ref(const void* a, const void* b)
+{
+        const struct name_ref* x = a;
+        const struct name_ref* y = b;
+        const int c = strcmp(x->name, y->name);
+        return c ? c : x->idx - y->idx;
+}
+
+static int cmp_name_only(const void* key, const void* elem)
+{
+        return strcmp((const char*)key, ((const struct name_ref*)elem)->name);
+}
+
+int kalign_column_names(char** in, int n, char*** out)
+{
+        char** names = NULL;
+        struct name_ref* ref = NULL;
+        char cand[MSA_NAME_LEN];
+        int n_cut = 0;
+        int n_empty = 0;
+        int n_dup = 0;
+        int again = 1;
+
+        MMALLOC(names, sizeof(char*) * n);
+        for(int i = 0; i < n; i++){
+                names[i] = NULL;
+        }
+        MMALLOC(ref, sizeof(struct name_ref) * n);
+        for(int i = 0; i < n; i++){
+                const char* p = in[i];
+                int l = 0;
+                while(*p && (isspace((unsigned char)*p) || iscntrl((unsigned char)*p))){
+                        p++;
+                }
+                while(p[l] && !isspace((unsigned char)p[l]) && !iscntrl((unsigned char)p[l])){
+                        l++;
+                }
+                if(l > MSA_NAME_LEN-1){
+                        n_cut++;
+                }
+                MMALLOC(names[i], sizeof(char) * MSA_NAME_LEN);
+                if(l){
+                        snprintf(names[i], MSA_NAME_LEN, "%.*s", l, p);
+                }else{
+                        snprintf(names[i], MSA_NAME_LEN, "seq%d", i + 1);
+                        n_empty++;
+                }
+        }
+        /* The first sequence with a name keeps it; the others get _2, _3, ...,
+           skipping names that are in use. Repeated only when names cut to the
+           maximum length collide with each other. */
+        while(again){
+                again = 0;
+                for(int i = 0; i < n; i++){
+                        ref[i].name = names[i];
+                        ref[i].idx = i;
+                }
+                qsort(ref, n, sizeof(struct name_ref), cmp_name_ref);
+                for(int i = 0; i < n;){
+                        const char* base = ref[i].name;
+                        int j = i + 1;
+                        int k = 2;
+                        while(j < n && strcmp(ref[j].name, base) == 0){
+                                j++;
+                        }
+                        /* ref stays sorted while names are looked up: the new
+                           names are set after the group is done */
+                        for(int d = i + 1; d < j; d++){
+                                do{
+                                        char suffix[16];
+                                        snprintf(suffix, sizeof(suffix), "_%d", k++);
+                                        snprintf(cand, sizeof(cand), "%.*s%s",
+                                                 MSA_NAME_LEN - 1 - (int)strlen(suffix), base, suffix);
+                                }while(bsearch(cand, ref, n, sizeof(struct name_ref), cmp_name_only));
+                                char* renamed = NULL;
+                                MMALLOC(renamed, sizeof(char) * MSA_NAME_LEN);
+                                snprintf(renamed, MSA_NAME_LEN, "%s", cand);
+                                names[ref[d].idx] = renamed;
+                                n_dup++;
+                                again = 1;
+                        }
+                        i = j;
+                }
+                for(int i = 0; i < n; i++){
+                        if(names[ref[i].idx] != ref[i].name){
+                                MFREE(ref[i].name);
+                        }
+                }
+        }
+        if(n_cut || n_empty || n_dup){
+                WARNING_MSG("Names in Clustal and MSF output: %d cut to %d characters, %d empty (now seq<number>), %d duplicates (now with _<number>).",
+                            n_cut, MSA_NAME_LEN - 1, n_empty, n_dup);
+        }
+        MFREE(ref);
+        *out = names;
+        return OK;
+ERROR:
+        if(ref){
+                MFREE(ref);
+        }
+        free_column_names(names, n);
+        return FAIL;
+}
+
+static int column_names(struct msa* msa, char*** out)
+{
+        char** in = NULL;
+        MMALLOC(in, sizeof(char*) * msa->numseq);
+        for(int i = 0; i < msa->numseq; i++){
+                in[i] = msa->sequences[i]->name;
+        }
+        RUN(kalign_column_names(in, msa->numseq, out));
+        MFREE(in);
+        return OK;
+ERROR:
+        if(in){
+                MFREE(in);
+        }
+        return FAIL;
+}
+
 int write_msa_clu(struct msa* msa,char* outfile)
 {
+        char** names = NULL;
         struct line_buffer* lb = NULL;
         struct out_line* ol= NULL;
         struct msa_seq* seq = NULL;
@@ -917,10 +1160,12 @@ int write_msa_clu(struct msa* msa,char* outfile)
                 if((f_ptr = fopen(outfile, "w")) == NULL){
                         ERROR_MSG("Could not open output file %s: %s", outfile, strerror(errno));
                 }
+                errno = 0;
         }
 
+        RUN(column_names(msa, &names));
         for(i = 0; i < msa->numseq;i++){
-                max_name_len = MACRO_MAX(max_name_len, (int)strnlen( msa->sequences[i]->name,MSA_NAME_LEN));
+                max_name_len = MACRO_MAX(max_name_len, (int)strlen(names[i]));
         }
 
 
@@ -974,11 +1219,11 @@ int write_msa_clu(struct msa* msa,char* outfile)
                                 resize_line_buffer(lb);
                         }
                         ol = lb->lines[lb->num_line];
-                        c = (int) strnlen(seq->name, MSA_NAME_LEN);
+                        c = (int) strlen(names[i]);
 
 
                         for(j = 0;j < c;j++){
-                                ol->line[j] = seq->name[j];
+                                ol->line[j] = names[i][j];
                         }
                         for(j = c;j <  max_name_len+5;j++){
                                 ol->line[j] = ' ';
@@ -1032,13 +1277,13 @@ int write_msa_clu(struct msa* msa,char* outfile)
                 //fprintf(stdout,"%d %d %s\n",ol->seq_id,ol->block,ol->line);
 
         }
-        if(outfile){
-                fclose(f_ptr);
-        }
         free_line_buffer(lb);
-        /* MFREE(linear_seq); */
+        lb = NULL;
+        RUN(msa_close_output(&f_ptr, outfile));
+        free_column_names(names, msa->numseq);
         return OK;
 ERROR:
+        free_column_names(names, msa->numseq);
         return FAIL;
 }
 
@@ -1059,6 +1304,7 @@ int msf_is_protein(struct msa* msa)
 
 int write_msa_msf(struct msa* msa,char* outfile)
 {
+        char** names = NULL;
         struct line_buffer* lb = NULL;
         struct out_line* ol= NULL;
         struct msa_seq* seq = NULL;
@@ -1088,20 +1334,15 @@ int write_msa_msf(struct msa* msa,char* outfile)
                 if((f_ptr = fopen(outfile, "w")) == NULL){
                         ERROR_MSG("Could not open output file %s: %s", outfile, strerror(errno));
                 }
+                errno = 0;
         }
 
+        RUN(column_names(msa, &names));
         for(i = 0; i < msa->numseq;i++){
-                max_name_len = MACRO_MAX(max_name_len, (int)strnlen( msa->sequences[i]->name,MSA_NAME_LEN));
+                max_name_len = MACRO_MAX(max_name_len, (int)strlen(names[i]));
         }
 
-        aln_len = msa->sequences[0]->len;
-        /* for (j = 0; j <= msa->sequences[0]->len;j++){ */
-        /*         aln_len+=  msa->sequences[0]->gaps[j]; */
-        /* } */
-        /* aln_len += msa->sequences[0]->len; */
-
-        /* MMALLOC(linear_seq, sizeof(char)* (aln_len+1)); */
-
+        aln_len = msa->alnlen;
 
         /* length of write line buffer should be:
            max_name_len + 5 +
@@ -1200,18 +1441,18 @@ int write_msa_msf(struct msa* msa,char* outfile)
 
                 written = snprintf(ol->line, line_length," Name: %-*.*s  Len:  %5d  Check: %4d  Weight: %.2f",
                                    max_name_len,max_name_len,
-                                   msa->sequences[i]->name ,
+                                   names[i],
                                    aln_len,
-                                   GCGchecksum(msa->sequences[i]->seq, msa->sequences[i]->len),
+                                   GCGchecksum(msa->sequences[i]->seq, aln_len),
                                    1.0);
                 if(written >= line_length){
                         MREALLOC(lb->lines[lb->num_line]->line,sizeof(char) * (written+1));
                         ol = lb->lines[lb->num_line];
                         written = snprintf(ol->line, written+1," Name: %-*.*s  Len:  %5d  Check: %4d  Weight: %.2f",
                                            max_name_len,max_name_len,
-                                           msa->sequences[i]->name ,
+                                           names[i],
                                            aln_len,
-                                           GCGchecksum(msa->sequences[i]->seq, msa->sequences[i]->len),
+                                           GCGchecksum(msa->sequences[i]->seq, aln_len),
                                            1.0);
                 }
                 ol->block = -1;
@@ -1267,11 +1508,11 @@ int write_msa_msf(struct msa* msa,char* outfile)
                                 resize_line_buffer(lb);
                         }
                         ol = lb->lines[lb->num_line];
-                        c = strnlen(seq->name, MSA_NAME_LEN);
+                        c = (int) strlen(names[i]);
 
 
                         for(j = 0;j < c;j++){
-                                ol->line[j] = seq->name[j];
+                                ol->line[j] = names[i][j];
                         }
                         for(j = c;j <  max_name_len+5;j++){
                                 ol->line[j] = ' ';
@@ -1322,16 +1563,13 @@ int write_msa_msf(struct msa* msa,char* outfile)
                 //fprintf(stdout,"%d %d %s\n",ol->seq_id,ol->block,ol->line);
                 fprintf(f_ptr, "%s\n", ol->line);
         }
-        if(outfile){
-                fclose(f_ptr);
-        }
         free_line_buffer(lb);
-        /* MFREE(linear_seq); */
+        lb = NULL;
+        RUN(msa_close_output(&f_ptr, outfile));
+        free_column_names(names, msa->numseq);
         return OK;
 ERROR:
-        if(linear_seq){
-                MFREE(linear_seq);
-        }
+        free_column_names(names, msa->numseq);
         if(basename){
                 MFREE(basename);
         }

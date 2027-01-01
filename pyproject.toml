@@ -8,7 +8,7 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "kalign-python"
-version = "4.0.1"
+version = "4.0.2"
 description = "Python wrapper for the Kalign multiple sequence alignment engine"
 readme = "README-python.md"
 license = "Apache-2.0"
@@ -66,37 +66,14 @@ kalign-py = "kalign.cli:main"
 # Bioinformatics ecosystem integrations
 biopython = ["biopython>=1.85"]
 skbio = ["scikit-bio>=0.6.3"]
-io = ["biopython>=1.85"]  # For I/O helper functions
+io = []  # reading and writing files needs no other package (kept for old install commands)
 analysis = ["pandas>=2.3.0", "matplotlib>=3.9.4", "seaborn>=0.13.2"]
 all = ["biopython>=1.85", "scikit-bio>=0.6.3", "pandas>=2.3.0", "matplotlib>=3.9.4", "seaborn>=0.13.2"]
-benchmark = ["dash>=2.14", "plotly>=5.18", "pandas>=2.0", "tqdm>=4.60", "pymoo>=0.6", "rich>=13.0", "kneed>=0.8", "optuna>=3.0"]
-
-# Development dependencies
-dev = [
-    "pytest>=6.0",
-    "pytest-cov",
-    "pytest-benchmark",
-    "pytest-xdist",
-    "rich",
-    "black",
-    "flake8",
-    "mypy",
-    "build",
-    "twine",
-    "biopython>=1.85",  # For testing ecosystem features
-    "scikit-bio>=0.6.3"
-]
 test = [
     "pytest>=6.0",
     "pytest-cov",
-    "pytest-benchmark",
     "pytest-xdist",
     "rich"
-]
-docs = [
-    "sphinx",
-    "sphinx-rtd-theme",
-    "myst-parser"
 ]
 
 [project.urls]
@@ -124,7 +101,7 @@ install.components = ["python"]
 # Source distribution: only what building and testing the package needs. The
 # repository's research material (experiments, preset fitting, benchmarks,
 # profiling, development notes, container and CI files) is left out; files
-# ignored by git are left out as well. .github/workflows/python.yml fails if the
+# ignored by git are left out as well. tests/ci.sh fails if the
 # package holds any other top-level path.
 sdist.exclude = [
     "build*/",
@@ -146,12 +123,14 @@ sdist.exclude = [
     "/PARKED.md",
     "/setup_server.sh",
     "/Containerfile",
-    "/Containerfile.memcheck",
     "/.containerignore",
     "/.gitmodules",
     "/uv.lock",
     "/build.zig",
     "/CONTRIBUTING.md",
+    "/tests/ci.sh",
+    "/tests/check-local.sh",
+    "/tests/Containerfile.check",
 ]
 
 # Explicitly include critical directories that might be excluded by default
@@ -237,9 +216,17 @@ strict_equality = true
 module = "kalign._core"
 ignore_missing_imports = true
 
+# The one list of development tools (linting, testing, building); versions are
+# pinned in uv.lock.
 [dependency-groups]
 dev = [
-    "build>=1.2.2.post1",
+    "black",
+    "isort",
+    "flake8",
     "pytest>=8.4.1",
-    "pytest-benchmark>=5.1.0",
+    "pytest-cov",
+    "biopython>=1.85",
+    "scikit-bio>=0.6.3",
+    "build>=1.2.2.post1",
+    "twine",
 ]

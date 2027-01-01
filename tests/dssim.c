@@ -87,57 +87,17 @@ int dssim_get_fasta(struct msa **msa, int n_seq, int n_obs, int dna,int len, int
         
         RUN(hmm_init(&hmm, p));
         /* hmm_print(hmm); */
-        MMALLOC(m, sizeof(struct msa));
-        m->sequences = NULL;
-        m->alloc_numseq = n_seq;
-        m->numseq = n_seq;
-        m->num_profiles = 0;
-        m->L = ALPHA_UNDEFINED;
-        m->biotype = ALN_BIOTYPE_UNDEF;
-        m->aligned = 0;
-        m->alnlen = 0;
-        m->plen = NULL;
-        m->sip = NULL;
-        m->nsip = NULL;
-        m->seq_distances = NULL;
-        m->col_confidence = NULL;
-        m->seq_weights = NULL;
-        m->run_parallel = 0;
-        m->consistency_table = NULL;
+        RUN(alloc_msa_struct(&m, n_seq));
         m->quiet = 1;
-        m->poar_consistency = NULL;
-        MMALLOC(m->sequences, sizeof(struct msa_seq*) * m->alloc_numseq);
 
-        for(int i = 0; i < 128; i++){
-                m->letter_freq[i] = 0;
-        }
-
-
-        m->numseq = 0;
         for(int i = 0; i < p->n_sim_seq;i++){
                 hmm_emit_simple(hmm, &tmp_seq, &r_len);
                 /* LOG_MSG("%s", tmp_seq); */
-                m->sequences[i] = NULL;
-                struct msa_seq* seq = NULL;
-
-                MMALLOC(seq, sizeof(struct msa_seq));
-                seq->name = NULL;
-                seq->seq = NULL;
-                seq->s = NULL;
-                seq->gaps = NULL;
-                seq->confidence = NULL;
+                RUN(alloc_msa_seq_len(&m->sequences[i], r_len+1));
+                struct msa_seq* seq = m->sequences[i];
                 seq->len = r_len;
-                seq->alloc_len = r_len+1;
                 seq->rank = i;
-
-                MMALLOC(seq->name, sizeof(char)* MSA_NAME_LEN);
                 snprintf(seq->name, MSA_NAME_LEN,"%d",i+1);
-                MMALLOC(seq->seq, sizeof(char) * seq->alloc_len);
-                MMALLOC(seq->s, sizeof(uint8_t) * seq->alloc_len);
-                MMALLOC(seq->gaps, sizeof(int) * (seq->alloc_len+1));
-                for(int j = 0;j < seq->alloc_len+1;j++){
-                        seq->gaps[j] = 0;
-                }
                 for(int j = 0; j < r_len;j++){
                         m->letter_freq[(int)tmp_seq[j]]++;
                         seq->seq[j] = tmp_seq[j];
@@ -145,8 +105,6 @@ int dssim_get_fasta(struct msa **msa, int n_seq, int n_obs, int dna,int len, int
                 MFREE(tmp_seq);
 
                 seq->seq[r_len] = 0;
-                m->sequences[i] = seq;
-
 
                 m->numseq++;
         }
@@ -165,6 +123,7 @@ int dssim_get_fasta(struct msa **msa, int n_seq, int n_obs, int dna,int len, int
         *msa = m;
         return OK;
 ERROR:
+        kalign_free_msa(m);
         return FAIL;
 }
 

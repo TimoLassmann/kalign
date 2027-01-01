@@ -1,5 +1,4 @@
-[![CMake](https://github.com/TimoLassmann/kalign/actions/workflows/cmake.yml/badge.svg)](https://github.com/TimoLassmann/kalign/actions/workflows/cmake.yml)
-[![Python](https://github.com/TimoLassmann/kalign/actions/workflows/python.yml/badge.svg)](https://github.com/TimoLassmann/kalign/actions/workflows/python.yml)
+[![CI](https://github.com/TimoLassmann/kalign/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/TimoLassmann/kalign/actions/workflows/ci.yml)
 [![Build Python Wheels](https://github.com/TimoLassmann/kalign/actions/workflows/wheels.yml/badge.svg)](https://github.com/TimoLassmann/kalign/actions/workflows/wheels.yml)
 ![CodeQL](https://github.com/TimoLassmann/kalign/workflows/CodeQL/badge.svg)
 
@@ -86,16 +85,15 @@ kalign seqsA.fa seqsB.fa -o combined.fa
 
 ### Options
 
-Options that change a single alignment (gap penalties and the expert options)
-only work with `--mode fast`. Ensemble options (`--fill-*`) only work with
-`--mode accurate`. Using one in the wrong mode is an error.
+The gap penalties change a single alignment and only work with `--mode fast`;
+using one with `--mode accurate` is an error.
 
 General:
 
 ```
 --mode         Mode: fast (default), accurate; "default" = fast, "recall" = accurate.
 --type         Sequence type: protein, dna, rna (overrides detection). [auto]
---format, -f   Output format: fasta, msf, clu. [fasta]
+--format, -f   Output format: fasta (fa, afa), msf, clu (clustal, aln). [fasta]
 -n             Number of threads (integer >= 1). [cores - 1, at most 16]
 -q             Quiet: suppress messages.
 --version      Print the version.
@@ -109,19 +107,7 @@ Fast mode only:
 --tgpe         Terminal gap extension penalty (overrides the fitted setting).
 ```
 
-Expert options, also fast mode only: `--vsm-mode`, `--vsm-kappa`,
-`--vsm-dzero` and `--guide-dist`. See `kalign` without arguments for details.
-
-Accurate mode only:
-
-```
---fill-in 0-3        Place unaligned consensus residues (1 realign, 2 project, 3 attach).
---fill-anchor-frac F Fill-in anchor needs at least F*numseq residues (minimum 2).
---fill-support N     Attach fill-in: votes needed to join a column.
-```
-
-Confidence (used by `--mode accurate`; in fast mode they have no effect and
-Kalign warns):
+Confidence (only with `--mode accurate`; an error in fast mode):
 
 ```
 --confidence-threshold F  Mask columns below this confidence (0-1). [off]
@@ -130,12 +116,26 @@ Kalign warns):
 ```
 
 Adding sequences to an existing alignment (cannot be combined with `--mode`,
-the fast-only options or the accurate-only options):
+the gap penalties or the other alignment options):
 
 ```
 --add FILE       New sequences to add.
 --existing FILE  Existing alignment the new sequences are added to.
 ```
+
+The new sequences are aligned one after the other to the profile of the
+alignment, with the settings of the fast mode. No residue is dropped: where a
+new sequence has residues that fit no column, a new column is opened and the
+other rows get a gap there. The existing rows are not re-aligned: residues that
+shared a column still do.
+
+### Input
+
+FASTA, MSF and Clustal files are recognised by their content. Letters are
+residues; white space is ignored; `-`, `.`, `_` and `~` are gaps. Digits, `*`
+and other punctuation are removed with a warning that lists them. A sequence
+without residues, a control character or a non-ASCII character in a sequence is
+an error. The same rule holds for the command line, the C library and Python.
 
 The command line uses (cores - 1) threads by default, at most 16. The Python
 package and `kalign-py` default to 1 thread; ask for more with
@@ -147,6 +147,10 @@ package and `kalign-py` default to 1 thread; ask for more with
 kalign -i input.fa -f msf -o output.msf
 kalign -i input.fa -f clu -o output.clu
 ```
+
+FASTA output keeps the whole header line. In MSF and Clustal files white space
+ends a name, so only the first word is written; names that are then empty or
+equal are changed (`seq5`, `name_2`), with a warning.
 
 ## C library
 
@@ -160,7 +164,8 @@ target_link_libraries(<target> kalign::kalign)
 Or include directly:
 
 ```cmake
-add_subdirectory(<path>/kalign EXCLUDE_FROM_ALL)
+# the second argument (a build directory) is required if <path> is outside your project
+add_subdirectory(<path>/kalign kalign EXCLUDE_FROM_ALL)
 target_link_libraries(<target> kalign::kalign)
 ```
 

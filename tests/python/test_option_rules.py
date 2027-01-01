@@ -16,7 +16,7 @@ SEQS = [
 ]
 
 FAST_ONLY = ["gap_open", "gap_extend", "terminal_gap_extend"]
-ACCURATE_ONLY = {"fill_in": "realign", "fill_anchor_frac": 0.5, "fill_support": 2}
+ACCURATE_ONLY = {"fill_in": "realign", "fill_anchor_frac": 0.5}
 
 ACC_MSG = (
     "{name} cannot be used with mode='accurate': the accurate ensemble uses its "
@@ -115,9 +115,14 @@ def test_fast_has_no_confidence(fasta):
 @pytest.mark.parametrize("mode", ["accurate", "recall"])
 def test_fill_options_with_accurate_work(mode, fasta):
     res = kalign.align_from_file(
-        fasta, mode=mode, fill_in="attach", fill_anchor_frac=0.5, fill_support=1
+        fasta, mode=mode, fill_in="realign", fill_anchor_frac=0.5
     )
     assert res.column_confidence is not None
+    for fill_in in (None, "off", "attach"):
+        with pytest.raises(ValueError, match="fill_anchor_frac needs"):
+            kalign.align_from_file(
+                fasta, mode=mode, fill_in=fill_in, fill_anchor_frac=0.5
+            )
 
 
 def test_confidence_messages_name_accurate_mode(tmp_path):
@@ -152,12 +157,11 @@ def test_default_threads_is_one():
 
 
 def test_write_alignment_formats(tmp_path):
-    pytest.importorskip("Bio")
-    for fmt in ("fasta", "FA", "clustal", "aln", "stockholm", "sto", "phylip", "phy"):
+    # what is written: test_output.py
+    for fmt in ("FA", "afa", "msf", "clu", "aln", "sto", "phy"):
         kalign.write_alignment(["AC-", "ACG"], str(tmp_path / f"o.{fmt}"), format=fmt)
-    for fmt in ("msf", "clu"):
-        with pytest.raises(ValueError):
-            kalign.write_alignment(["AC-", "ACG"], str(tmp_path / "x"), format=fmt)
+    with pytest.raises(ValueError, match="Invalid format"):
+        kalign.write_alignment(["AC-", "ACG"], str(tmp_path / "x"), format="clustalw")
 
 
 @pytest.mark.parametrize("fmt", ["fasta", "fa", "afa", "msf", "clu", "clustal"])
@@ -187,8 +191,6 @@ def test_numpy_scalars_accepted(kind, fasta, tmp_path):
     )
 
 
-# These two depend on the exact, case-insensitive format matching in
-# lib/src/msa_io.c (R4); they fail until that change is merged.
 @pytest.mark.parametrize("fmt", ["FASTA", "MSF", "Clu"])
 def test_file_to_file_formats_uppercase(fmt, fasta, tmp_path):
     out = tmp_path / "o.out"
@@ -198,5 +200,5 @@ def test_file_to_file_formats_uppercase(fmt, fasta, tmp_path):
 
 @pytest.mark.parametrize("fmt", ["clustalw", "xmsfx"])
 def test_file_to_file_bad_format_raises(fmt, fasta, tmp_path):
-    with pytest.raises(Exception):
+    with pytest.raises(ValueError, match="Invalid format"):
         kalign.align_file_to_file(fasta, str(tmp_path / "o.out"), format=fmt)

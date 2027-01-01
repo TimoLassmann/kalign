@@ -23,31 +23,22 @@ All four files must contain the version `$ARGUMENTS`. Check each one and fix any
 
 For any mismatches, fix them directly using the Edit tool and report what was changed.
 
-## 4. Run linting (mirrors CI)
-
-Run these commands in sequence. If `black` or `isort` report formatting issues, auto-fix by running without `--check`:
+## 4. Run all checks
 
 ```
-uv run black --check python-kalign/
-uv run isort --check-only python-kalign/
-uv run flake8 python-kalign --select=E9,F63,F7,F82
+tests/check-local.sh
 ```
 
-If black or isort fail the check, run the fix commands:
-```
-uv run black python-kalign/
-uv run isort python-kalign/
-```
+This runs lint, the C tests (Release and ASAN, on this machine and on Linux) and the Python tests. It must end with "Safe to push", or, while the release changes are not committed yet, with "All steps ran and passed, but the changes above are not committed". Any FAIL or NOT VERIFIED is a FAIL of the release check; start podman (`podman machine start`) if the Linux steps did not run. There are no known failures.
 
-Then re-run the checks to confirm they pass.
+If the lint step fails on formatting, run `uv run black python-kalign/` and `uv run isort python-kalign/`, then run the script again. If a later step of this command changes code, run the script again.
 
-## 5. Run Python tests
+## 5. Dependencies
 
-```
-uv run pytest tests/python/ -v --no-header -q
-```
-
-Report the results. Note: there are some known pre-existing test failures in test_parameters.py and test_ecosystem_integration.py — flag any NEW failures beyond those.
+- `uv lock --upgrade`, then check `git diff uv.lock`: no package may move to an older version.
+- No Dependabot alert may be open at a release: each one is fixed, or dismissed on GitHub with a written reason. List them with `gh api repos/TimoLassmann/kalign/dependabot/alerts --paginate --jq '.[] | select(.state=="open") | [.dependency.package.name, .security_advisory.severity] | @tsv'`. Ask before dismissing one.
+- An alert about numpy (the only package every user gets) is not left for the release: look at it at once.
+- If `uv.lock` changed, run `tests/check-local.sh` again.
 
 ## 6. Audit documentation — package name
 
@@ -90,7 +81,20 @@ uv run python -c "import kalign; print(kalign.__version__)"
 
 Confirm the printed version matches `$ARGUMENTS`. If not, investigate and fix.
 
-## 10. Summary
+## 10. Wheels on GitHub, before the tag
+
+After the release commit is pushed and before the tag is created, run the wheels workflow by hand (it also runs the whole CI and publishes nothing):
+
+```
+gh workflow run wheels.yml --ref <branch>
+# wait a few seconds, then take the id of the new run
+gh run list --workflow wheels.yml --branch <branch> --event workflow_dispatch --limit 1 --json databaseId --jq ".[0].databaseId"
+gh run watch <id> --exit-status
+```
+
+Only tag when this run is green. Report it as "pending" in the summary until then.
+
+## 11. Summary
 
 Print a results table like this:
 
@@ -101,22 +105,22 @@ Print a results table like this:
 |------------------------|--------|
 | Git state              | ...    |
 | Version consistency    | ...    |
-| Linting (black)        | ...    |
-| Linting (isort)        | ...    |
-| Linting (flake8)       | ...    |
-| Python tests           | ...    |
+| tests/check-local.sh   | ...    |
+| Dependencies           | ...    |
 | Package name audit     | ...    |
 | Email consistency      | ...    |
 | ChangeLog              | ...    |
 | Build & version verify | ...    |
+| Wheels run on GitHub   | ...    |
 ```
 
-Then, if all checks pass (or only known failures remain), ask the user:
+Then, if all checks pass, ask the user:
 
 > All checks passed. Would you like me to:
 > 1. Commit all changes with message "Release vX.Y.Z"
-> 2. Create tag `vX.Y.Z`
-> 3. Push to remote
+> 2. Push the branch and run the wheels workflow (step 10)
+> 3. Merge the pull request once "CI passed" is green
+> 4. Tag the merge commit on `main` as `vX.Y.Z` and push the tag
 >
 > Or pick individual steps?
 

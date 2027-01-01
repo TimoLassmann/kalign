@@ -315,7 +315,7 @@ int kalign_ensemble_from_configs(struct msa* msa,
         ASSERT(runs != NULL, "No run configs");
         ASSERT(n_runs >= 1, "n_runs must be >= 1");
 
-        RUN(kalign_essential_input_check(msa, 0));
+        RUN(kalign_essential_input_check(msa));
 
         numseq = msa->numseq;
 
@@ -671,7 +671,7 @@ int kalign_consensus_from_poar(struct msa* msa,
         ASSERT(poar_path != NULL, "No POAR file path");
         ASSERT(min_support >= 1, "min_support must be >= 1");
 
-        RUN(kalign_essential_input_check(msa, 0));
+        RUN(kalign_essential_input_check(msa));
         numseq = msa->numseq;
 
         /* Read POAR table from file */

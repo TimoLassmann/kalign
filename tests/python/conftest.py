@@ -8,17 +8,6 @@ import os
 from pathlib import Path
 from typing import List, Dict, Any
 
-# Rich table support for benchmarks
-try:
-    from rich.console import Console
-    from rich.table import Table
-    from rich.text import Text
-
-    RICH_AVAILABLE = True
-except ImportError:
-    RICH_AVAILABLE = False
-
-
 # Test data constants
 DNA_SEQUENCES_SIMPLE = ["ATCGATCG", "ATCGTCG", "ATCGATCG"]
 
@@ -273,8 +262,3 @@ EXPECTED_ALIGNMENTS = {
 def expected_results():
     """Expected alignment results for regression testing."""
     return EXPECTED_ALIGNMENTS.copy()
-
-
-# Note: pytest_benchmark_update_json hook removed to avoid plugin validation errors
-# when pytest-benchmark is not installed. If you need benchmark display functionality,
-# install pytest-benchmark: pip install pytest-benchmark

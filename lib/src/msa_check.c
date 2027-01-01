@@ -25,82 +25,19 @@ static int sort_by_name(const void *a, const void *b);
 static int sort_by_chksum(const void *a, const void *b);
 int sort_seq_by_len(const void *a, const void *b);
 
-int kalign_essential_input_check(struct msa *msa, int exit_on_error)
+/* Every sequence must have residues: dropping one silently would lose a row of
+   the output, and an empty one cannot be aligned. Also sets the ranks. */
+int kalign_essential_input_check(struct msa *msa)
 {
-        int problem_len0 = 0;
         ASSERT(msa != NULL, "No alignment");
 
         ASSERT(msa->numseq > 1,"only %d sequences found.", msa->numseq);
         for(int i = 0; i < msa->numseq;i++){
                 if(msa->sequences[i]->len == 0){
-                        if(!msa->quiet){
-                                WARNING_MSG("No sequence found for sequence %s ",msa->sequences[i]->name);
-                        }
-                        problem_len0++;
+                        ERROR_MSG("Sequence %d (%s) contains no residues.", i + 1, msa->sequences[i]->name);
                 }
                 msa->sequences[i]->rank = i;
         }
-
-        if(!exit_on_error){
-                /* Here we attempt to fix the zero length problem  */
-                if(problem_len0){
-
-
-                        if(problem_len0 == 1){
-                                if(!msa->quiet){
-                                        LOG_MSG("Removing %d sequence with a length of 0.", problem_len0);
-                                }
-                        }else{
-                                if(!msa->quiet){
-                                        LOG_MSG("Removing %d sequences with a length of 0.",problem_len0);
-                                }
-                        }
-
-                        struct msa_seq** tmp = NULL;
-                        MMALLOC(tmp, sizeof(struct msa_seq* )  * msa->alloc_numseq);
-                        int c = 0;
-                        int e = msa->numseq-1;
-
-                        for(int i = 0 ; i < msa->numseq;i++){
-                                if(msa->sequences[i]->len){
-                                        tmp[c] = msa->sequences[i];
-                                        c++;
-                                }else{
-                                        tmp[e] = msa->sequences[i];
-                                        e--;
-                                }
-                        }
-                        /* keep the spare (pre-allocated) entries: kalign_free_msa frees them */
-                        for(int i = msa->numseq; i < msa->alloc_numseq;i++){
-                                 tmp[i] = msa->sequences[i];
-                        }
-
-                        MFREE(msa->sequences);
-                        msa->sequences = tmp;
-                        /* for(int i = msa->numseq-500; i < msa->numseq;i++){ */
-                                  /* LOG_MSG("%d\t%s", msa->sequences[i]->len,msa->sequences[i]->name); */
-                        /* } */
-                        /* LOG_MSG("%d %d %d ", msa->numseq, msa->numseq -c , problem_len0); */
-                        /* qsort(msa->sequences, msa->numseq, sizeof(struct msa_seq*),sort_seq_by_len); */
-                        /* int c = 0; */
-                        /* for(int i = msa->numseq-1;i >= 0;i--){ */
-                        /*         if(msa->sequences[i]->len != 0){ */
-                        /*                 c = i; */
-                        /*                 break; */
-                        /*         } */
-                        /* } */
-                        /* c++; */
-                        msa->numseq = c;
-                        ASSERT(msa->numseq > 1,"only %d sequences found.", msa->numseq);
-                        /* the profile lists were sized for the sequences read; size them for the
-                           ones left (refinement walks all num_profiles of them) */
-                        RUN(set_sip_nsip(msa));
-                        /* exit(0); */
-                }
-        }else{
-                ERROR_MSG("%d sequences found with length 0.", problem_len0);
-        }
-
         return OK;
 ERROR:
         return FAIL;

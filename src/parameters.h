@@ -26,13 +26,11 @@ struct parameters{
         int vsm_mode;      /* -1 = preset; 0 = offset from distance to anchors; 1 = bounded per-merge offset */
         float vsm_kappa;   /* -1 = preset */
         float vsm_dzero;   /* -1 = preset */
-        int guide_dist;    /* -1 = preset; 0 = BPM (shipped); 1 = pairwise-alignment distance */
         int num_infiles;
         int out_format;
         int nthreads;
         int fill_in;                /* -1 = preset, 0 = off, 1 = on */
         float fill_anchor_frac;     /* < 0 = preset */
-        int fill_support;           /* < 1 = preset */
         char* mode;  /* "fast", "default", "recall", "accurate" (NULL = default) */
         char* add_file;             /* new sequences to add to existing alignment */
         char* existing_file;        /* existing alignment to add sequences to */
@@ -50,8 +48,6 @@ struct parameters{
 
 EXTERN struct parameters* init_param(void);
 EXTERN void free_parameters(struct parameters *param);
-
-EXTERN int check_msa_format_string(char* format);
 
 #undef PARAMETERS_IMPORT
 #undef EXTERN

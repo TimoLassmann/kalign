@@ -281,6 +281,11 @@ EXTERN void tl_error(const char *location, const char *format, ...);
 EXTERN const char* tl_first_error(void);
 EXTERN void tl_clear_error(void);
 EXTERN void warning(const char *location, const char *format, ...);
+/* 1: keep the warnings of this thread instead of printing them; 0: print them (default).
+   Both forget what was collected before. */
+EXTERN void tl_warnings_collect(int on);
+/* the warnings collected on this thread, one per line ("" if none) */
+EXTERN const char* tl_warnings_collected(void);
 EXTERN void log_message( const char *format, ...);
 
 

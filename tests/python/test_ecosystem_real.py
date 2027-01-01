@@ -122,9 +122,8 @@ class TestBiopythonFormat:
         assert result[0].id == "seq0"
 
 
-@pytest.mark.skipif(_skip_no_biopython(), reason="Biopython not installed")
 class TestIORead:
-    """Test kalign.io read functions with real Biopython."""
+    """Test the kalign.io read functions."""
 
     def test_read_fasta(self):
         sequences = kalign.io.read_fasta(TEST_FASTA)
@@ -143,7 +142,7 @@ class TestIORead:
 
 @pytest.mark.skipif(_skip_no_biopython(), reason="Biopython not installed")
 class TestIOWrite:
-    """Test kalign.io write functions with real Biopython."""
+    """Biopython reads what the kalign.io write functions write."""
 
     @pytest.fixture
     def aligned(self):
