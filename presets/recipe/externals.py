@@ -336,7 +336,6 @@ def tools_info(tdir=None) -> dict:
 
 def register(info: dict, registry_path=None):
     """Merge tool entries (kind: tool) into the data registry (a YAML list; entries are kept)."""
-    import yaml
     from . import download as D
     if registry_path:
         D.REGISTRY = Path(registry_path)

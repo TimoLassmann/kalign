@@ -38,7 +38,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from .cases_nucleotide import allocate
-from .folds import BIN_LABELS, SEED, NFOLDS, hkey, load_pool, read_folds
+from .folds import BIN_LABELS, SEED, hkey, load_pool, read_folds
 
 CAP = {"protein": 5, "nucleotide": 25}
 CORE_SIZE = 800
